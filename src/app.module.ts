@@ -27,6 +27,10 @@ import { PromptVector } from './entities/prompt-vector.entity';
         entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
+        // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
+        // les connexions / résoudre le DNS après "healthy". On retente longtemps.
+        retryAttempts: 20,
+        retryDelay: 3000,
       }),
     }),
     AuthModule,
