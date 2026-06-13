@@ -11,7 +11,8 @@ async function bootstrap() {
   app.use(cookieParser());
 
   app.enableCors({
-    origin: (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    // CORS_ORIGIN peut lister plusieurs origines séparées par des virgules.
+    origin: (process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:3001')
       .split(',')
       .map((o) => o.trim())
       .filter(Boolean),
