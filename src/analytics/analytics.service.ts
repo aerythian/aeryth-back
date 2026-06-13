@@ -205,4 +205,382 @@ export class AnalyticsService {
       tokens: Number(r.tokens),
     }));
   }
+
+  /** Agrégats d'usage PAR utilisateur (table classement du dashboard Users). */
+  async usersBreakdown(): Promise<
+    {
+      userId: string;
+      eventCount: number;
+      costUsd: number;
+      co2g: number;
+      tokens: number;
+      modelCount: number;
+      shadowCount: number;
+    }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.userId', 'userId')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
+      .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+      .addSelect('COUNT(DISTINCT e.model)', 'models')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .where('e.userId IS NOT NULL')
+      .groupBy('e.userId')
+      .orderBy('cost', 'DESC')
+      .getRawMany<{
+        userId: string;
+        count: string;
+        cost: string;
+        co2: string;
+        tokens: string;
+        models: string;
+        shadow: string;
+      }>();
+
+    return rows.map((r) => ({
+      userId: r.userId,
+      eventCount: Number(r.count),
+      costUsd: Number(r.cost),
+      co2g: Number(r.co2),
+      tokens: Number(r.tokens),
+      modelCount: Number(r.models),
+      shadowCount: Number(r.shadow),
+    }));
+  }
+
+  /** Détail des modèles utilisés par un utilisateur (drill-down dashboard Users). */
+  async userModels(
+    userId: string,
+  ): Promise<{ model: string; provider: string | null; count: number; costUsd: number; tokens: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.model', 'model')
+      .addSelect('MAX(e.provider)', 'provider')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+      .where('e.userId = :userId', { userId })
+      .andWhere('e.model IS NOT NULL')
+      .groupBy('e.model')
+      .orderBy('cost', 'DESC')
+      .getRawMany<{ model: string; provider: string | null; count: string; cost: string; tokens: string }>();
+
+    return rows.map((r) => ({
+      model: r.model,
+      provider: r.provider,
+      count: Number(r.count),
+      costUsd: Number(r.cost),
+      tokens: Number(r.tokens),
+    }));
+  }
+
+  /** Destinations shadow utilisées par UN utilisateur (drill-down Risk). */
+  async userShadowHosts(
+    userId: string,
+  ): Promise<{ host: string; provider: string | null; count: number; tokensIn: number; costUsd: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.host', 'host')
+      .addSelect('MAX(e.provider)', 'provider')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(e.tokensIn),0)', 'tokensIn')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .where('e.userId = :userId', { userId })
+      .andWhere("e.toolStatus = 'shadow'")
+      .groupBy('e.host')
+      .orderBy('"tokensIn"', 'DESC')
+      .getRawMany<{ host: string; provider: string | null; count: string; tokensIn: string; cost: string }>();
+
+    return rows.map((r) => ({
+      host: r.host,
+      provider: r.provider,
+      count: Number(r.count),
+      tokensIn: Number(r.tokensIn),
+      costUsd: Number(r.cost),
+    }));
+  }
+
+  /** Répartition par statut d'outil (approved / shadow / unknown) — donut Users. */
+  async toolStatusBreakdown(): Promise<{ status: string; count: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.toolStatus', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .groupBy('e.toolStatus')
+      .orderBy('count', 'DESC')
+      .getRawMany<{ status: string; count: string }>();
+
+    return rows.map((r) => ({ status: r.status, count: Number(r.count) }));
+  }
+
+  /** Agrégats d'usage PAR modèle (table + charts du dashboard Models). */
+  async modelsBreakdown(): Promise<
+    {
+      model: string;
+      provider: string | null;
+      requests: number;
+      userCount: number;
+      costUsd: number;
+      co2g: number;
+      tokensIn: number;
+      tokensOut: number;
+      tokens: number;
+      avgLatencyMs: number;
+      shadowCount: number;
+    }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.model', 'model')
+      .addSelect('MAX(e.provider)', 'provider')
+      .addSelect('COUNT(*)', 'requests')
+      .addSelect('COUNT(DISTINCT e.userId)', 'users')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
+      .addSelect('COALESCE(SUM(e.tokensIn),0)', 'tin')
+      .addSelect('COALESCE(SUM(e.tokensOut),0)', 'tout')
+      .addSelect('COALESCE(AVG(e.latencyMs),0)', 'latency')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .where('e.model IS NOT NULL')
+      .groupBy('e.model')
+      .orderBy('cost', 'DESC')
+      .getRawMany<{
+        model: string;
+        provider: string | null;
+        requests: string;
+        users: string;
+        cost: string;
+        co2: string;
+        tin: string;
+        tout: string;
+        latency: string;
+        shadow: string;
+      }>();
+
+    return rows.map((r) => {
+      const tokensIn = Number(r.tin);
+      const tokensOut = Number(r.tout);
+      return {
+        model: r.model,
+        provider: r.provider,
+        requests: Number(r.requests),
+        userCount: Number(r.users),
+        costUsd: Number(r.cost),
+        co2g: Number(r.co2),
+        tokensIn,
+        tokensOut,
+        tokens: tokensIn + tokensOut,
+        avgLatencyMs: Math.round(Number(r.latency)),
+        shadowCount: Number(r.shadow),
+      };
+    });
+  }
+
+  /** Tendance d'usage par modèle et par jour (multi-lignes du dashboard Models). */
+  async modelsTimeseries(
+    days = 30,
+  ): Promise<{ date: string; model: string; eventCount: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
+      .addSelect('e.model', 'model')
+      .addSelect('COUNT(*)', 'count')
+      .where('e.model IS NOT NULL')
+      .andWhere("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .groupBy("date_trunc('day', e.ts)")
+      .addGroupBy('e.model')
+      .orderBy("date_trunc('day', e.ts)", 'ASC')
+      .getRawMany<{ date: string; model: string; count: string }>();
+
+    return rows.map((r) => ({ date: r.date, model: r.model, eventCount: Number(r.count) }));
+  }
+
+  /** Récapitulatif RISQUE — shadow AI, classification (RGPD). Dashboard Risk. */
+  async riskSummary(): Promise<{
+    totalEvents: number;
+    approvedEvents: number;
+    shadowEvents: number;
+    unknownEvents: number;
+    shadowShare: number;
+    shadowCostUsd: number;
+    shadowUsers: number;
+    shadowHosts: number;
+    shadowTokensIn: number;
+    personalUseEvents: number;
+    personalUseShare: number;
+    classification: { classification: string; count: number }[];
+  }> {
+    const t = await this.repo
+      .createQueryBuilder('e')
+      .select('COUNT(*)', 'total')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
+      .addSelect("COALESCE(SUM(e.costUsd) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'shadowCost')
+      .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'shadowTokensIn')
+      .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'persoEvents')
+      .addSelect("COUNT(DISTINCT e.userId) FILTER (WHERE e.toolStatus = 'shadow')", 'shadowUsers')
+      .addSelect("COUNT(DISTINCT e.host) FILTER (WHERE e.toolStatus = 'shadow')", 'shadowHosts')
+      .getRawOne<{
+        total: string;
+        approved: string;
+        shadow: string;
+        unknown: string;
+        shadowCost: string;
+        shadowTokensIn: string;
+        persoEvents: string;
+        shadowUsers: string;
+        shadowHosts: string;
+      }>();
+
+    const cls = await this.repo
+      .createQueryBuilder('e')
+      .select("COALESCE(e.classification, 'unclassified')", 'classification')
+      .addSelect('COUNT(*)', 'count')
+      .groupBy('e.classification')
+      .orderBy('count', 'DESC')
+      .getRawMany<{ classification: string; count: string }>();
+
+    const total = Number(t?.total ?? 0);
+    const shadow = Number(t?.shadow ?? 0);
+    const perso = Number(t?.persoEvents ?? 0);
+    return {
+      totalEvents: total,
+      approvedEvents: Number(t?.approved ?? 0),
+      shadowEvents: shadow,
+      unknownEvents: Number(t?.unknown ?? 0),
+      shadowShare: total > 0 ? shadow / total : 0,
+      shadowCostUsd: Number(t?.shadowCost ?? 0),
+      shadowUsers: Number(t?.shadowUsers ?? 0),
+      shadowHosts: Number(t?.shadowHosts ?? 0),
+      shadowTokensIn: Number(t?.shadowTokensIn ?? 0),
+      personalUseEvents: perso,
+      personalUseShare: total > 0 ? perso / total : 0,
+      classification: cls.map((c) => ({ classification: c.classification, count: Number(c.count) })),
+    };
+  }
+
+  /** Destinations shadow (hôtes non approuvés) — dashboard Risk. */
+  async shadowHosts(): Promise<
+    { host: string; provider: string | null; count: number; costUsd: number; tokensIn: number; userCount: number }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.host', 'host')
+      .addSelect('MAX(e.provider)', 'provider')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.tokensIn),0)', 'tokensIn')
+      .addSelect('COUNT(DISTINCT e.userId)', 'users')
+      .where("e.toolStatus = 'shadow'")
+      .groupBy('e.host')
+      .orderBy('"tokensIn"', 'DESC')
+      .getRawMany<{ host: string; provider: string | null; count: string; cost: string; tokensIn: string; users: string }>();
+
+    return rows.map((r) => ({
+      host: r.host,
+      provider: r.provider,
+      count: Number(r.count),
+      costUsd: Number(r.cost),
+      tokensIn: Number(r.tokensIn),
+      userCount: Number(r.users),
+    }));
+  }
+
+  /** Utilisateurs avec usage shadow (offenders) — dashboard Risk. */
+  async shadowUsers(): Promise<
+    {
+      userId: string;
+      shadowCount: number;
+      costUsd: number;
+      hostCount: number;
+      shadowTokensIn: number;
+      personalUseEvents: number;
+      totalEvents: number;
+    }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.userId', 'userId')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'count')
+      .addSelect("COALESCE(SUM(e.costUsd) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'cost')
+      .addSelect("COUNT(DISTINCT e.host) FILTER (WHERE e.toolStatus = 'shadow')", 'hosts')
+      .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'tokensIn')
+      .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'perso')
+      .addSelect('COUNT(*)', 'total')
+      .where('e.userId IS NOT NULL')
+      .groupBy('e.userId')
+      .having("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow') > 0 OR COUNT(*) FILTER (WHERE e.classification = 'perso') > 0")
+      .orderBy('"tokensIn"', 'DESC')
+      .getRawMany<{
+        userId: string;
+        count: string;
+        cost: string;
+        hosts: string;
+        tokensIn: string;
+        perso: string;
+        total: string;
+      }>();
+
+    return rows.map((r) => ({
+      userId: r.userId,
+      shadowCount: Number(r.count),
+      costUsd: Number(r.cost),
+      hostCount: Number(r.hosts),
+      shadowTokensIn: Number(r.tokensIn),
+      personalUseEvents: Number(r.perso),
+      totalEvents: Number(r.total),
+    }));
+  }
+
+  /** Accès approuvé vs shadow PAR fournisseur (off-channel) — dashboard Risk. */
+  async riskByProvider(): Promise<
+    { provider: string; approved: number; shadow: number; unknown: number; total: number }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.provider', 'provider')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
+      .addSelect('COUNT(*)', 'total')
+      .where('e.provider IS NOT NULL')
+      .groupBy('e.provider')
+      .orderBy('shadow', 'DESC')
+      .getRawMany<{ provider: string; approved: string; shadow: string; unknown: string; total: string }>();
+
+    return rows.map((r) => ({
+      provider: r.provider,
+      approved: Number(r.approved),
+      shadow: Number(r.shadow),
+      unknown: Number(r.unknown),
+      total: Number(r.total),
+    }));
+  }
+
+  /** Tendance du risque par jour (approved / shadow / unknown) — dashboard Risk. */
+  async riskTimeseries(
+    days = 30,
+  ): Promise<{ date: string; approved: number; shadow: number; unknown: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
+      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .groupBy("date_trunc('day', e.ts)")
+      .orderBy("date_trunc('day', e.ts)", 'ASC')
+      .getRawMany<{ date: string; approved: string; shadow: string; unknown: string }>();
+
+    return rows.map((r) => ({
+      date: r.date,
+      approved: Number(r.approved),
+      shadow: Number(r.shadow),
+      unknown: Number(r.unknown),
+    }));
+  }
 }
