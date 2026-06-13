@@ -561,6 +561,80 @@ export class AnalyticsService {
     }));
   }
 
+  /**
+   * Classement des utilisateurs par usage PERSONNEL / SENSIBLE (dashboard Prompts).
+   * Personnel = classification perso/ambigu; sensible = riskLevel high/medium (LLM-judge).
+   */
+  async promptUsers(): Promise<
+    {
+      userId: string;
+      totalEvents: number;
+      personalEvents: number;
+      ambiguousEvents: number;
+      professionalEvents: number;
+      sensitiveEvents: number;
+      capturedEvents: number;
+      avgSensitivity: number;
+    }[]
+  > {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select('e.userId', 'userId')
+      .addSelect('COUNT(*)', 'total')
+      .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'perso')
+      .addSelect("COUNT(*) FILTER (WHERE e.classification = 'ambigu')", 'ambigu')
+      .addSelect("COUNT(*) FILTER (WHERE e.classification = 'pro')", 'pro')
+      .addSelect("COUNT(*) FILTER (WHERE e.riskLevel IN ('high','medium'))", 'sensitive')
+      .addSelect('COUNT(*) FILTER (WHERE e.riskCategories IS NOT NULL)', 'captured')
+      .addSelect('COALESCE(AVG(e.sensitivityScore),0)', 'avgSens')
+      .where('e.userId IS NOT NULL')
+      .groupBy('e.userId')
+      .having(
+        "COUNT(*) FILTER (WHERE e.classification IN ('perso','ambigu')) > 0 OR COUNT(*) FILTER (WHERE e.riskLevel IN ('high','medium')) > 0",
+      )
+      .orderBy('perso', 'DESC')
+      .addOrderBy('sensitive', 'DESC')
+      .getRawMany<{
+        userId: string;
+        total: string;
+        perso: string;
+        ambigu: string;
+        pro: string;
+        sensitive: string;
+        captured: string;
+        avgSens: string;
+      }>();
+
+    return rows.map((r) => ({
+      userId: r.userId,
+      totalEvents: Number(r.total),
+      personalEvents: Number(r.perso),
+      ambiguousEvents: Number(r.ambigu),
+      professionalEvents: Number(r.pro),
+      sensitiveEvents: Number(r.sensitive),
+      capturedEvents: Number(r.captured),
+      avgSensitivity: Math.round(Number(r.avgSens)),
+    }));
+  }
+
+  /**
+   * Fréquence des catégories de données sensibles détectées (LLM-judge → riskCategories jsonb).
+   * Dépile le tableau jsonb et compte chaque catégorie (pii, financial, credentials, …).
+   */
+  async sensitiveCategories(): Promise<{ category: string; count: number }[]> {
+    const rows = await this.repo.query(
+      `SELECT cat AS category, COUNT(*)::int AS count
+         FROM usage_events e, jsonb_array_elements_text(e."riskCategories") AS cat
+        WHERE e."riskCategories" IS NOT NULL
+        GROUP BY cat
+        ORDER BY count DESC`,
+    );
+    return (rows as { category: string; count: number }[]).map((r) => ({
+      category: r.category,
+      count: Number(r.count),
+    }));
+  }
+
   /** Tendance du risque par jour (approved / shadow / unknown) — dashboard Risk. */
   async riskTimeseries(
     days = 30,

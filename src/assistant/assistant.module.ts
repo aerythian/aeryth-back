@@ -7,6 +7,7 @@ import { AnalyticsModule } from '../analytics/analytics.module';
 import { ContentModule } from '../content/content.module';
 import { AssistantService } from './assistant.service';
 import { AssistantController } from './assistant.controller';
+import { SqlService } from './sql.service';
 
 /**
  * Module feuille: consomme Ai (Gemini + function-calling), Analytics (query_usage + mode),
@@ -19,7 +20,7 @@ import { AssistantController } from './assistant.controller';
     AnalyticsModule,
     ContentModule,
   ],
-  providers: [AssistantService],
+  providers: [AssistantService, SqlService],
   controllers: [AssistantController],
 })
 export class AssistantModule {}

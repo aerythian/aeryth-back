@@ -4,6 +4,7 @@ import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ContentService } from './content.service';
 import { ClassifyDto } from './dto/classify.dto';
+import { SearchDto } from './dto/search.dto';
 
 @ApiTags('content')
 @Controller('content')
@@ -27,6 +28,19 @@ export class ContentController {
     stored: boolean;
   }> {
     return this.content.classifyAndStore(dto);
+  }
+
+  /**
+   * Recherche sémantique sur les prompts capturés (pgvector). Accès DPO/audit. JWT requis.
+   */
+  @Post('search')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Semantic search over captured prompts (pgvector, DPO/audit access)' })
+  async search(@Body() dto: SearchDto) {
+    return this.content.semanticSearch(dto.query, dto.k ?? 10, dto.userId ?? null);
   }
 
   /**

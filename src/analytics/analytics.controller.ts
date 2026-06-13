@@ -158,6 +158,26 @@ export class AnalyticsController {
     return this.analytics.riskTimeseries(n);
   }
 
+  /** Classement utilisateurs par usage personnel/sensible — dashboard Prompts. JWT requis. */
+  @Get('prompt-users')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Per-user personal/sensitive prompt leaderboard' })
+  async promptUsers() {
+    return this.analytics.promptUsers();
+  }
+
+  /** Fréquence des catégories de données sensibles — dashboard Prompts. JWT requis. */
+  @Get('prompt-categories')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Sensitive data-category frequency (pii / financial / credentials …)' })
+  async promptCategories() {
+    return this.analytics.sensitiveCategories();
+  }
+
   /** Détail des modèles utilisés par un utilisateur (drill-down dashboard Users). JWT requis. */
   @Get('users/:userId/models')
   @UseGuards(JwtAuthGuard)
