@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
 
 /**
- * Génère l'embedding d'un prompt (pour Pinecone).
+ * Génère l'embedding d'un prompt (pour pgvector).
  * Utilise @google/genai (déjà dans la stack). Sans clé: embedding local déterministe (démo).
  */
 @Injectable()

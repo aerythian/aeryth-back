@@ -18,6 +18,10 @@ export class PromptVector {
   @Column({ type: 'varchar', length: 255, nullable: true })
   userId: string | null;
 
+  /** Clé API ayant généré le prompt (table de liaison api_keys). */
+  @Column({ type: 'uuid', nullable: true })
+  apiKeyId: string | null;
+
   @Column({ type: 'varchar', length: 20, nullable: true })
   label: string | null; // pro | perso | ambigu
 

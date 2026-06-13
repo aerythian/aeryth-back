@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
-import { UserRole } from '../entities/user.entity';
+import { User } from '../entities/user.entity';
 
 @Injectable()
 export class AuthService {
@@ -14,7 +14,7 @@ export class AuthService {
 
   async register(dto: RegisterDto) {
     const user = await this.usersService.create(dto);
-    const token = this.generateToken(user.id, user.email, user.role);
+    const token = this.generateToken(user);
     return { user, token };
   }
 
@@ -25,7 +25,7 @@ export class AuthService {
     const valid = await this.usersService.validatePassword(dto.password, user.password);
     if (!valid) throw new UnauthorizedException('Invalid credentials');
 
-    const token = this.generateToken(user.id, user.email, user.role);
+    const token = this.generateToken(user);
     const { password: _pw, ...safeUser } = user;
     return { user: safeUser, token };
   }
@@ -34,7 +34,14 @@ export class AuthService {
     return this.usersService.findById(userId);
   }
 
-  private generateToken(userId: string, email: string, role: UserRole): string {
-    return this.jwtService.sign({ userId, email, role });
+  /** Identité signée dans le JWT (non falsifiable) — sert au provisioning self-service. */
+  private generateToken(user: User): string {
+    return this.jwtService.sign({
+      userId: user.id,
+      employeeId: user.employeeId ?? null,
+      email: user.email,
+      role: user.role,
+      orgId: user.orgId ?? null,
+    });
   }
 }

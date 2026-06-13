@@ -15,6 +15,15 @@ export class ClassifyDto {
   @IsString()
   userId?: string | null;
 
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    description: 'OpenRouter key hash — resolves the prompt to its owning employee',
+  })
+  @IsOptional()
+  @IsString()
+  apiKeyHash?: string | null;
+
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @IsString()

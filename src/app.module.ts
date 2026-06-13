@@ -11,6 +11,7 @@ import { UsageEvent } from './entities/usage-event.entity';
 import { RawPrompt } from './entities/raw-prompt.entity';
 import { ProcessingPolicy } from './entities/processing-policy.entity';
 import { PromptVector } from './entities/prompt-vector.entity';
+import { ApiKey } from './entities/api-key.entity';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { PromptVector } from './entities/prompt-vector.entity';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'hackathon_db'),
-        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector],
+        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector, ApiKey],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter

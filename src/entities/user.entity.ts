@@ -22,6 +22,19 @@ export class User {
   @Column({ type: 'varchar', length: 50, nullable: true })
   lastName: string | null;
 
+  /** Identifiant employé stable — clé de binding de tous les events/prompts. */
+  @Column({ type: 'varchar', length: 100, unique: true, nullable: true })
+  employeeId: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  orgId: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  department: string | null;
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  position: string | null;
+
   @Column({ type: 'jsonb', nullable: true, default: null })
   metadata: Record<string, unknown> | null;
 

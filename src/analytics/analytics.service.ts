@@ -4,12 +4,14 @@ import { Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
 import { computeCostUsd, computeCo2g } from '../common/pricing.util';
+import { KeysService } from '../ai/keys.service';
 
 @Injectable()
 export class AnalyticsService {
   constructor(
     @InjectRepository(UsageEvent)
     private readonly repo: Repository<UsageEvent>,
+    private readonly keys: KeysService,
   ) {}
 
   /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (pas dans le proxy). */
@@ -17,9 +19,13 @@ export class AnalyticsService {
     const cost = computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
     const co2 = computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
+    // Binding employé via la clé API. Le hash prime sur un userId fourni à la main.
+    const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
+
     const event = this.repo.create({
-      orgId: null,
-      userId: dto.userId ?? null,
+      orgId: owner?.orgId ?? null,
+      userId: owner?.employeeId ?? dto.userId ?? null,
+      apiKeyId: owner?.apiKeyId ?? null,
       appSource: dto.appSource ?? null,
       provider: dto.provider ?? null,
       toolStatus: dto.toolStatus,

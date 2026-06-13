@@ -39,15 +39,16 @@ export class VectorService implements OnModuleInit {
   async upsertPromptVector(args: {
     eventRef: string;
     userId: string | null;
+    apiKeyId?: string | null;
     embedding: number[];
     label?: string;
   }): Promise<boolean> {
     const vec = `[${args.embedding.join(',')}]`;
     await this.ds.query(
-      `INSERT INTO prompt_vectors ("eventRef", "userId", label, embedding, "createdAt")
-       VALUES ($1, $2, $3, $4::vector, now())
-       ON CONFLICT ("eventRef") DO UPDATE SET embedding = EXCLUDED.embedding, label = EXCLUDED.label`,
-      [args.eventRef, args.userId, args.label ?? null, vec],
+      `INSERT INTO prompt_vectors ("eventRef", "userId", "apiKeyId", label, embedding, "createdAt")
+       VALUES ($1, $2, $3, $4, $5::vector, now())
+       ON CONFLICT ("eventRef") DO UPDATE SET embedding = EXCLUDED.embedding, label = EXCLUDED.label, "apiKeyId" = EXCLUDED."apiKeyId"`,
+      [args.eventRef, args.userId, args.apiKeyId ?? null, args.label ?? null, vec],
     );
     return true;
   }
