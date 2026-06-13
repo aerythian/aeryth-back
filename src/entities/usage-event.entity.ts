@@ -29,7 +29,7 @@ export class UsageEvent {
   provider: string | null;
 
   @Column({ type: 'varchar', length: 20, default: 'approved' })
-  toolStatus: string; // approved | shadow | unknown
+  toolStatus: string; // approved | unapproved | shadow | unknown
 
   @Column({ type: 'varchar', length: 100, nullable: true })
   model: string | null;

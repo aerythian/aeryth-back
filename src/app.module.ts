@@ -8,6 +8,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { ContentModule } from './content/content.module';
 import { AssistantModule } from './assistant/assistant.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { CatalogModule } from './catalog/catalog.module';
 import { DevicesModule } from './devices/devices.module';
 import { User } from './entities/user.entity';
 import { UsageEvent } from './entities/usage-event.entity';
@@ -16,6 +17,8 @@ import { ProcessingPolicy } from './entities/processing-policy.entity';
 import { ApiKey } from './entities/api-key.entity';
 import { Device } from './entities/device.entity';
 import { KeyIdentity } from './devices/key-identity.entity';
+import { AiProvider } from './entities/ai-provider.entity';
+import { AiModel } from './entities/ai-model.entity';
 
 @Module({
   imports: [
@@ -31,7 +34,7 @@ import { KeyIdentity } from './devices/key-identity.entity';
         database: config.get<string>('DB_NAME', 'hackathon_db'),
         // NB: prompt_vectors est géré hors TypeORM par VectorService (colonne pgvector
         // que `synchronize` ne sait pas typer et dropperait à chaque boot).
-        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity],
+        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
@@ -47,6 +50,7 @@ import { KeyIdentity } from './devices/key-identity.entity';
     ContentModule,
     AssistantModule,
     DashboardModule,
+    CatalogModule,
     DevicesModule,
   ],
 })

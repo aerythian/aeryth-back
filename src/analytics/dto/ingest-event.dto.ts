@@ -27,8 +27,8 @@ export class IngestEventDto {
   @IsString()
   provider?: string | null;
 
-  @ApiProperty({ example: 'approved', enum: ['approved', 'shadow', 'unknown'] })
-  @IsIn(['approved', 'shadow', 'unknown'])
+  @ApiProperty({ example: 'approved', enum: ['approved', 'unapproved', 'shadow', 'unknown'] })
+  @IsIn(['approved', 'unapproved', 'shadow', 'unknown'])
   toolStatus: string;
 
   @ApiProperty({ required: false, nullable: true, example: 'claude-sonnet-4-6' })
