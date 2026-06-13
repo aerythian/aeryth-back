@@ -3,6 +3,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateCol
 export enum UserRole {
   USER = 'user',
   ADMIN = 'admin',
+  DPO = 'dpo',
 }
 
 @Entity('users')

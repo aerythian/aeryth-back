@@ -11,6 +11,6 @@ import { KeysService } from './keys.service';
   imports: [TypeOrmModule.forFeature([ApiKey]), UsersModule],
   providers: [AiService, OpenRouterService, KeysService],
   controllers: [AiController],
-  exports: [KeysService],
+  exports: [AiService, KeysService],
 })
 export class AiModule {}

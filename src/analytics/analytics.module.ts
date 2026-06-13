@@ -11,6 +11,6 @@ import { AiModule } from '../ai/ai.module';
   imports: [TypeOrmModule.forFeature([UsageEvent, ProcessingPolicy]), AiModule],
   providers: [AnalyticsService, ModeService],
   controllers: [AnalyticsController],
-  exports: [ModeService],
+  exports: [ModeService, AnalyticsService],
 })
 export class AnalyticsModule {}

@@ -16,14 +16,20 @@ export class EmbeddingService {
   constructor(private readonly config: ConfigService) {
     const apiKey = this.config.get<string>('GOOGLE_AI_API_KEY');
     this.client = apiKey ? new GoogleGenAI({ apiKey }) : null;
-    this.model = this.config.get<string>('EMBEDDING_MODEL', 'text-embedding-004');
+    this.model = this.config.get<string>('EMBEDDING_MODEL', 'gemini-embedding-001');
     this.dim = Number(this.config.get<string>('EMBEDDING_DIM', '768'));
   }
 
   async embed(text: string): Promise<number[]> {
     if (this.client) {
       try {
-        const res = await this.client.models.embedContent({ model: this.model, contents: text });
+        // outputDimensionality borne la sortie à la dim de la colonne pgvector (768).
+        // gemini-embedding-001 renvoie 3072 par défaut → mismatch sans ce paramètre.
+        const res = await this.client.models.embedContent({
+          model: this.model,
+          contents: text,
+          config: { outputDimensionality: this.dim },
+        });
         const values = res.embeddings?.[0]?.values;
         if (values && values.length > 0) return values;
       } catch (err) {
