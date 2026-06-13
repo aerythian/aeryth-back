@@ -1,0 +1,56 @@
+import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { hash, compare } from 'bcrypt';
+import { User } from '../entities/user.entity';
+import { RegisterDto } from '../auth/dto/register.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
+
+@Injectable()
+export class UsersService {
+  constructor(
+    @InjectRepository(User)
+    private usersRepository: Repository<User>
+  ) {}
+
+  async create(dto: RegisterDto): Promise<User> {
+    const existing = await this.usersRepository.findOne({ where: { email: dto.email } });
+    if (existing) throw new ConflictException('Email already registered');
+
+    const hashedPassword = await hash(dto.password, 10);
+    const user = this.usersRepository.create({
+      email: dto.email,
+      password: hashedPassword,
+      firstName: dto.firstName ?? null,
+      lastName: dto.lastName ?? null,
+    });
+    return this.usersRepository.save(user);
+  }
+
+  async findById(id: string): Promise<User> {
+    const user = await this.usersRepository.findOne({ where: { id } });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
+  async findByEmailWithPassword(email: string): Promise<(User & { password: string }) | null> {
+    return this.usersRepository.findOne({
+      where: { email },
+      select: ['id', 'email', 'password', 'firstName', 'lastName', 'role', 'createdAt', 'updatedAt'],
+    }) as Promise<(User & { password: string }) | null>;
+  }
+
+  async validatePassword(plain: string, hashed: string): Promise<boolean> {
+    return compare(plain, hashed);
+  }
+
+  async updateProfile(userId: string, dto: UpdateProfileDto): Promise<User> {
+    const user = await this.findById(userId);
+
+    if (dto.firstName !== undefined) user.firstName = dto.firstName;
+    if (dto.lastName !== undefined) user.lastName = dto.lastName;
+    if (dto.metadata !== undefined) user.metadata = { ...user.metadata, ...dto.metadata };
+
+    return this.usersRepository.save(user);
+  }
+}
