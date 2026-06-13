@@ -25,6 +25,18 @@ function priceFor(model: string | null): Price {
   return PRICING[model] ?? DEFAULT;
 }
 
+/** Déduit le provider depuis le nom du modèle (pour l'affichage par modèle). */
+export function providerForModel(model: string | null): string {
+  if (!model) return 'unknown';
+  const m = model.toLowerCase();
+  if (m.includes('claude')) return 'anthropic';
+  if (m.includes('gpt') || m.startsWith('o1') || m.startsWith('o3')) return 'openai';
+  if (m.includes('gemini')) return 'google';
+  if (m.includes('mistral') || m.includes('mixtral')) return 'mistral';
+  if (m.includes('llama') || m.includes('nemotron')) return 'meta';
+  return 'other';
+}
+
 export function computeCostUsd(model: string | null, tokensIn: number | null, tokensOut: number | null): number {
   const p = priceFor(model);
   return ((tokensIn ?? 0) / 1_000_000) * p.in + ((tokensOut ?? 0) / 1_000_000) * p.out;

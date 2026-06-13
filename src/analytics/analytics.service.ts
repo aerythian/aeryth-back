@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
-import { computeCostUsd, computeCo2g } from '../common/pricing.util';
+import { computeCostUsd, computeCo2g, providerForModel } from '../common/pricing.util';
 import { KeysService } from '../ai/keys.service';
 
 /** Filtres typés pour l'interrogation des metadata d'usage (alternative sûre au text-to-SQL). */
@@ -132,7 +132,7 @@ export class AnalyticsService {
     totalTokens: number;
     eventCount: number;
     activeUsers: number;
-    byModel: { model: string; count: number; costUsd: number }[];
+    byModel: { model: string; provider: string; count: number; costUsd: number }[];
     shadowToolCount: number;
     topUsers: { userId: string; costUsd: number }[];
   }> {
@@ -177,7 +177,7 @@ export class AnalyticsService {
       totalTokens: Number(totals?.tokens ?? 0),
       eventCount: Number(totals?.cnt ?? 0),
       activeUsers: Number(totals?.users ?? 0),
-      byModel: byModel.map((m) => ({ model: m.model, count: Number(m.count), costUsd: Number(m.cost) })),
+      byModel: byModel.map((m) => ({ model: m.model, provider: providerForModel(m.model), count: Number(m.count), costUsd: Number(m.cost) })),
       shadowToolCount: Number(shadow?.cnt ?? 0),
       topUsers: topUsers.map((u) => ({ userId: u.userId, costUsd: Number(u.cost) })),
     };
