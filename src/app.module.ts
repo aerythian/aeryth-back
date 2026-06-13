@@ -6,12 +6,15 @@ import { UsersModule } from './users/users.module';
 import { AiModule } from './ai/ai.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ContentModule } from './content/content.module';
+import { DevicesModule } from './devices/devices.module';
 import { User } from './entities/user.entity';
 import { UsageEvent } from './entities/usage-event.entity';
 import { RawPrompt } from './entities/raw-prompt.entity';
 import { ProcessingPolicy } from './entities/processing-policy.entity';
 import { PromptVector } from './entities/prompt-vector.entity';
 import { ApiKey } from './entities/api-key.entity';
+import { Device } from './entities/device.entity';
+import { KeyIdentity } from './devices/key-identity.entity';
 
 @Module({
   imports: [
@@ -25,7 +28,7 @@ import { ApiKey } from './entities/api-key.entity';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'hackathon_db'),
-        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector, ApiKey],
+        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector, ApiKey, Device, KeyIdentity],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
@@ -39,6 +42,7 @@ import { ApiKey } from './entities/api-key.entity';
     AiModule,
     AnalyticsModule,
     ContentModule,
+    DevicesModule,
   ],
 })
 export class AppModule {}
