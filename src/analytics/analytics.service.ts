@@ -5,6 +5,29 @@ import { UsageEvent } from '../entities/usage-event.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
 import { computeCostUsd, computeCo2g } from '../common/pricing.util';
 
+/** Filtres typés pour l'interrogation des metadata d'usage (alternative sûre au text-to-SQL). */
+export interface UsageQuery {
+  dateFrom?: string;
+  dateTo?: string;
+  model?: string;
+  provider?: string;
+  userId?: string;
+  classification?: string;
+  toolStatus?: string;
+  groupBy?: 'model' | 'provider' | 'user' | 'classification' | 'toolStatus' | 'day' | 'none';
+  limit?: number;
+}
+
+/** Colonnes de regroupement autorisées (allowlist anti-injection). */
+const GROUP_BY_COLUMNS: Record<string, string> = {
+  model: 'e.model',
+  provider: 'e.provider',
+  user: 'e.userId',
+  classification: 'e.classification',
+  toolStatus: 'e.toolStatus',
+  day: "date_trunc('day', e.ts)",
+};
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -34,6 +57,66 @@ export class AnalyticsService {
       ts: new Date(dto.ts),
     });
     return this.repo.save(event);
+  }
+
+  /**
+   * Interrogation paramétrée des metadata d'usage. Tous les filtres sont liés (pas de SQL
+   * concaténé); le groupBy passe par une allowlist. Exposé au LLM comme outil `query_usage`.
+   */
+  async queryUsage(q: UsageQuery): Promise<{
+    filters: UsageQuery;
+    totals: { eventCount: number; totalCostUsd: number; totalCo2g: number; totalTokens: number };
+    groups: { key: string | null; count: number; costUsd: number; co2g: number; tokens: number }[];
+  }> {
+    const applyFilters = (qb: ReturnType<Repository<UsageEvent>['createQueryBuilder']>) => {
+      if (q.dateFrom) qb.andWhere('e.ts >= :dateFrom', { dateFrom: q.dateFrom });
+      if (q.dateTo) qb.andWhere('e.ts <= :dateTo', { dateTo: q.dateTo });
+      if (q.model) qb.andWhere('e.model = :model', { model: q.model });
+      if (q.provider) qb.andWhere('e.provider = :provider', { provider: q.provider });
+      if (q.userId) qb.andWhere('e.userId = :userId', { userId: q.userId });
+      if (q.classification) qb.andWhere('e.classification = :classification', { classification: q.classification });
+      if (q.toolStatus) qb.andWhere('e.toolStatus = :toolStatus', { toolStatus: q.toolStatus });
+      return qb;
+    };
+
+    const totalsRow = await applyFilters(this.repo.createQueryBuilder('e'))
+      .select('COUNT(*)', 'cnt')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
+      .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+      .getRawOne<{ cnt: string; cost: string; co2: string; tokens: string }>();
+
+    const totals = {
+      eventCount: Number(totalsRow?.cnt ?? 0),
+      totalCostUsd: Number(totalsRow?.cost ?? 0),
+      totalCo2g: Number(totalsRow?.co2 ?? 0),
+      totalTokens: Number(totalsRow?.tokens ?? 0),
+    };
+
+    let groups: { key: string | null; count: number; costUsd: number; co2g: number; tokens: number }[] = [];
+    const col = q.groupBy && q.groupBy !== 'none' ? GROUP_BY_COLUMNS[q.groupBy] : undefined;
+    if (col) {
+      const limit = Math.min(Math.max(Number(q.limit ?? 20) || 20, 1), 100);
+      const rows = await applyFilters(this.repo.createQueryBuilder('e'))
+        .select(col, 'key')
+        .addSelect('COUNT(*)', 'count')
+        .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+        .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
+        .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+        .groupBy(col)
+        .orderBy('count', 'DESC')
+        .limit(limit)
+        .getRawMany<{ key: string | null; count: string; cost: string; co2: string; tokens: string }>();
+      groups = rows.map((r) => ({
+        key: r.key,
+        count: Number(r.count),
+        costUsd: Number(r.cost),
+        co2g: Number(r.co2),
+        tokens: Number(r.tokens),
+      }));
+    }
+
+    return { filters: q, totals, groups };
   }
 
   /** Récapitulatif global pour le dashboard (coût, tokens, mix modèles, shadow). */

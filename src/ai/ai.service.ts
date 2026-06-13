@@ -1,8 +1,20 @@
 import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, FunctionDeclaration, Content, Part } from '@google/genai';
 import { readFile } from 'fs/promises';
 import { join, resolve } from 'path';
+
+/** Une fonction outil exposée au modèle: déclaration + handler exécuté côté backend. */
+export interface AiTool {
+  declaration: FunctionDeclaration;
+  handler: (args: Record<string, unknown>) => Promise<unknown>;
+}
+
+export interface ToolCallTrace {
+  name: string;
+  args: Record<string, unknown>;
+  result: unknown;
+}
 
 @Injectable()
 export class AiService {
@@ -33,6 +45,70 @@ export class AiService {
     for await (const chunk of stream) {
       if (chunk.text) yield chunk.text;
     }
+  }
+
+  /**
+   * Boucle de function-calling Gemini: le modèle choisit les outils, on les exécute
+   * côté backend (DB + RAG), on renvoie les résultats, il synthétise la réponse finale.
+   * Renvoie la réponse texte + la trace des outils appelés (pour debug/dashboard).
+   */
+  async generateWithTools(opts: {
+    systemInstruction: string;
+    userQuery: string;
+    tools: AiTool[];
+    maxRounds?: number;
+  }): Promise<{ answer: string; toolCalls: ToolCallTrace[] }> {
+    const { systemInstruction, userQuery } = opts;
+    const maxRounds = opts.maxRounds ?? 5;
+    const handlers = new Map(opts.tools.map((t) => [t.declaration.name, t.handler]));
+    const toolConfig =
+      opts.tools.length > 0
+        ? { tools: [{ functionDeclarations: opts.tools.map((t) => t.declaration) }] }
+        : {};
+
+    const contents: Content[] = [{ role: 'user', parts: [{ text: userQuery }] }];
+    const toolCalls: ToolCallTrace[] = [];
+
+    for (let round = 0; round < maxRounds; round++) {
+      const response = await this.client.models.generateContent({
+        model: this.model,
+        contents,
+        config: { systemInstruction, ...toolConfig },
+      });
+
+      const calls = response.functionCalls ?? [];
+      if (calls.length === 0) {
+        return { answer: response.text ?? '', toolCalls };
+      }
+
+      // Rejoue le tour du modèle (la demande d'appel) avant d'y répondre.
+      const modelContent = response.candidates?.[0]?.content;
+      if (modelContent) contents.push(modelContent);
+
+      const responseParts: Part[] = [];
+      for (const call of calls) {
+        const name = call.name ?? '';
+        const args = (call.args ?? {}) as Record<string, unknown>;
+        let result: unknown;
+        try {
+          const handler = handlers.get(name);
+          result = handler ? await handler(args) : { error: `unknown tool: ${name}` };
+        } catch (err) {
+          result = { error: (err as Error).message };
+        }
+        toolCalls.push({ name, args, result });
+        responseParts.push({ functionResponse: { id: call.id, name, response: { result } } });
+      }
+      contents.push({ role: 'user', parts: responseParts });
+    }
+
+    // Garde-fou: on a épuisé les tours → on force une réponse texte sans outils.
+    const final = await this.client.models.generateContent({
+      model: this.model,
+      contents,
+      config: { systemInstruction },
+    });
+    return { answer: final.text ?? '', toolCalls };
   }
 
   private async buildPrompt(files: string[], query: string, context?: string): Promise<string> {

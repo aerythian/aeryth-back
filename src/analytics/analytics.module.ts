@@ -10,6 +10,6 @@ import { AnalyticsController } from './analytics.controller';
   imports: [TypeOrmModule.forFeature([UsageEvent, ProcessingPolicy])],
   providers: [AnalyticsService, ModeService],
   controllers: [AnalyticsController],
-  exports: [ModeService],
+  exports: [ModeService, AnalyticsService],
 })
 export class AnalyticsModule {}

@@ -6,11 +6,11 @@ import { UsersModule } from './users/users.module';
 import { AiModule } from './ai/ai.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ContentModule } from './content/content.module';
+import { AssistantModule } from './assistant/assistant.module';
 import { User } from './entities/user.entity';
 import { UsageEvent } from './entities/usage-event.entity';
 import { RawPrompt } from './entities/raw-prompt.entity';
 import { ProcessingPolicy } from './entities/processing-policy.entity';
-import { PromptVector } from './entities/prompt-vector.entity';
 
 @Module({
   imports: [
@@ -24,7 +24,8 @@ import { PromptVector } from './entities/prompt-vector.entity';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'hackathon_db'),
-        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector],
+        // NB: prompt_vectors est géré hors TypeORM par VectorService (colonne pgvector).
+        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
@@ -38,6 +39,7 @@ import { PromptVector } from './entities/prompt-vector.entity';
     AiModule,
     AnalyticsModule,
     ContentModule,
+    AssistantModule,
   ],
 })
 export class AppModule {}

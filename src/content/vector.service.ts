@@ -16,20 +16,32 @@ export class VectorService implements OnModuleInit {
 
   constructor(@InjectDataSource() private readonly ds: DataSource) {}
 
-  /** Crée l'extension + la colonne vector + l'index si absents (idempotent). */
+  /**
+   * VectorService possède ENTIÈREMENT la table prompt_vectors (création idempotente en SQL brut).
+   * Elle est volontairement EXCLUE des entités TypeORM: `synchronize` ne sait pas typer la colonne
+   * `vector` et la droppait à chaque boot (→ perte de tous les embeddings). En la gérant ici, le
+   * schéma survit aux redémarrages. Index HNSW (bonne précision sans tuning, vs ivfflat sur petit jeu).
+   */
   async onModuleInit(): Promise<void> {
     try {
       await this.ds.query('CREATE EXTENSION IF NOT EXISTS vector');
-      // La table prompt_vectors est créée par TypeORM (synchronize). On ajoute la vraie
-      // colonne vector + index ivfflat ici.
       await this.ds.query(
-        `ALTER TABLE prompt_vectors ADD COLUMN IF NOT EXISTS embedding vector(${this.dim})`,
+        `CREATE TABLE IF NOT EXISTS prompt_vectors (
+           "eventRef" varchar(255) PRIMARY KEY,
+           "userId" varchar(255),
+           label varchar(20),
+           embedding vector(${this.dim}),
+           "createdAt" timestamptz NOT NULL DEFAULT now()
+         )`,
+      );
+      await this.ds.query(
+        `CREATE INDEX IF NOT EXISTS prompt_vectors_user_idx ON prompt_vectors ("userId")`,
       );
       await this.ds.query(
         `CREATE INDEX IF NOT EXISTS prompt_vectors_embedding_idx
-         ON prompt_vectors USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)`,
+         ON prompt_vectors USING hnsw (embedding vector_cosine_ops)`,
       );
-      this.logger.log(`pgvector prêt (dim=${this.dim})`);
+      this.logger.log(`pgvector prêt (dim=${this.dim}, table auto-gérée hors synchronize)`);
     } catch (err) {
       this.logger.warn(`pgvector init échouée: ${(err as Error).message}`);
     }
