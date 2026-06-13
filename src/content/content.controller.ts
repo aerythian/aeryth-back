@@ -16,7 +16,7 @@ export class ContentController {
   @Post('classify')
   @HttpCode(202)
   @UseGuards(IngestTokenGuard)
-  @ApiOperation({ summary: 'Classify prompt content (full mode): embedding→Pinecone, raw→encrypted Postgres' })
+  @ApiOperation({ summary: 'Classify prompt content (full mode): embedding→pgvector, raw→encrypted Postgres' })
   async classify(@Body() dto: ClassifyDto): Promise<{ classification: string; stored: boolean }> {
     return this.content.classifyAndStore(dto);
   }

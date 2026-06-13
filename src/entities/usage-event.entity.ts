@@ -7,6 +7,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
 @Entity('usage_events')
 @Index(['userId', 'ts'])
 @Index(['provider', 'ts'])
+@Index(['apiKeyId'])
 export class UsageEvent {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -16,6 +17,10 @@ export class UsageEvent {
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   userId: string | null;
+
+  /** Clé API ayant généré l'event (table de liaison api_keys). */
+  @Column({ type: 'uuid', nullable: true })
+  apiKeyId: string | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   appSource: string | null;
