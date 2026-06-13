@@ -54,4 +54,15 @@ export class AnalyticsController {
   async summary() {
     return this.analytics.summary();
   }
+
+  /** Tendance d'usage par jour — graphe dashboard. JWT requis. */
+  @Get('timeseries')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Daily usage trend (events, cost, tokens) over the last N days' })
+  async timeseries(@Query('days') days?: string) {
+    const n = Math.min(Math.max(Number(days) || 30, 1), 365);
+    return this.analytics.timeseries(n);
+  }
 }

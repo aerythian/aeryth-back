@@ -182,4 +182,27 @@ export class AnalyticsService {
       topUsers: topUsers.map((u) => ({ userId: u.userId, costUsd: Number(u.cost) })),
     };
   }
+
+  /** Tendance d'usage par jour sur les `days` derniers jours (pour le graphe dashboard). */
+  async timeseries(
+    days = 30,
+  ): Promise<{ date: string; eventCount: number; costUsd: number; tokens: number }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('e')
+      .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
+      .addSelect('COUNT(*)', 'count')
+      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+      .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .groupBy("date_trunc('day', e.ts)")
+      .orderBy("date_trunc('day', e.ts)", 'ASC')
+      .getRawMany<{ date: string; count: string; cost: string; tokens: string }>();
+
+    return rows.map((r) => ({
+      date: r.date,
+      eventCount: Number(r.count),
+      costUsd: Number(r.cost),
+      tokens: Number(r.tokens),
+    }));
+  }
 }
