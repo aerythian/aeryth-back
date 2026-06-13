@@ -7,6 +7,7 @@ import { AiModule } from './ai/ai.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ContentModule } from './content/content.module';
 import { AssistantModule } from './assistant/assistant.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { User } from './entities/user.entity';
 import { UsageEvent } from './entities/usage-event.entity';
 import { RawPrompt } from './entities/raw-prompt.entity';
@@ -40,6 +41,7 @@ import { ProcessingPolicy } from './entities/processing-policy.entity';
     AnalyticsModule,
     ContentModule,
     AssistantModule,
+    DashboardModule,
   ],
 })
 export class AppModule {}
