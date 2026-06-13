@@ -68,9 +68,26 @@ export class VectorService implements OnModuleInit {
     return true;
   }
 
-  /** Recherche les k prompts les plus proches (similarité cosinus). Pour reformulations/RAG. */
-  async search(embedding: number[], k = 5): Promise<{ eventRef: string; userId: string | null; distance: number }[]> {
+  /**
+   * Recherche les k prompts les plus proches (similarité cosinus). Pour reformulations/RAG.
+   * `userId` optionnel: restreint aux prompts d'un employé (drill-down dashboard Prompts).
+   */
+  async search(
+    embedding: number[],
+    k = 5,
+    userId?: string | null,
+  ): Promise<{ eventRef: string; userId: string | null; distance: number }[]> {
     const vec = `[${embedding.join(',')}]`;
+    if (userId) {
+      return this.ds.query(
+        `SELECT "eventRef", "userId", (embedding <=> $1::vector) AS distance
+         FROM prompt_vectors
+         WHERE embedding IS NOT NULL AND "userId" = $3
+         ORDER BY embedding <=> $1::vector
+         LIMIT $2`,
+        [vec, k, userId],
+      );
+    }
     return this.ds.query(
       `SELECT "eventRef", "userId", (embedding <=> $1::vector) AS distance
        FROM prompt_vectors

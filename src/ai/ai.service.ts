@@ -1,8 +1,24 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenAI, FunctionDeclaration, Content, Part } from '@google/genai';
+import {
+  GoogleGenAI,
+  FunctionDeclaration,
+  Content,
+  Part,
+  GenerateContentResponse,
+} from '@google/genai';
 import { readFile } from 'fs/promises';
 import { join, resolve } from 'path';
+
+/** Paramètres d'un appel de génération, sans le modèle (injecté par la chaîne de fallback). */
+type GenParams = Parameters<GoogleGenAI['models']['generateContent']>[0];
+type GenParamsNoModel = Omit<GenParams, 'model'>;
 
 /** Une fonction outil exposée au modèle: déclaration + handler exécuté côté backend. */
 export interface AiTool {
@@ -18,8 +34,10 @@ export interface ToolCallTrace {
 
 @Injectable()
 export class AiService {
+  private readonly logger = new Logger(AiService.name);
   private readonly client: GoogleGenAI;
-  private readonly model: string;
+  /** Chaîne de modèles: primaire + fallbacks. On bascule au suivant sur rate-limit (429/quota). */
+  private readonly models: string[];
   private readonly promptsDir: string;
 
   constructor(private config: ConfigService) {
@@ -27,8 +45,74 @@ export class AiService {
     if (!apiKey) throw new Error('GOOGLE_AI_API_KEY must be set');
 
     this.client = new GoogleGenAI({ apiKey });
-    this.model = this.config.get<string>('GEMMA_MODEL', 'gemini-2.5-flash');
+    const primary = this.config.get<string>('GEMMA_MODEL', 'gemini-2.5-flash');
+    // Chaque modèle a son propre quota free-tier → un fallback rallonge réellement le budget.
+    const fallbacks = this.config
+      .get<string>('GEMMA_FALLBACK_MODELS', 'gemini-2.0-flash,gemini-2.5-flash-lite,gemini-flash-lite-latest')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    this.models = [...new Set([primary, ...fallbacks])];
     this.promptsDir = resolve(this.config.get<string>('PROMPTS_DIR', './prompts'));
+  }
+
+  /**
+   * Un modèle est "à sauter" (→ fallback suivant) s'il est rate-limité (429/quota) OU
+   * indisponible pour cette clé (404 not found / not supported). Toute autre erreur (400,
+   * auth, réseau) est une vraie erreur et doit remonter immédiatement.
+   */
+  private isSkippable(err: unknown): boolean {
+    const e = err as { status?: number | string; code?: number | string; message?: string };
+    if (e?.status === 429 || e?.code === 429 || e?.status === 404 || e?.code === 404) return true;
+    const msg = String(e?.message ?? '').toLowerCase();
+    return (
+      msg.includes('429') ||
+      msg.includes('resource_exhausted') ||
+      msg.includes('rate limit') ||
+      msg.includes('quota') ||
+      msg.includes('exhausted') ||
+      msg.includes('404') ||
+      msg.includes('not found') ||
+      msg.includes('not supported')
+    );
+  }
+
+  /**
+   * Retire les `thoughtSignature` des parts d'un Content. Ces signatures sont liées au modèle
+   * qui les a produites; les rejouer vers un modèle de fallback différent peut être rejeté.
+   */
+  private stripThoughtSignatures(content: Content): Content {
+    if (!content.parts) return content;
+    return {
+      ...content,
+      parts: content.parts.map(({ thoughtSignature: _drop, ...part }) => part as Part),
+    };
+  }
+
+  /**
+   * Génère en essayant chaque modèle de la chaîne. Sur rate-limit/indispo → modèle suivant.
+   * `params` (incl. tout l'historique `contents`) est renvoyé À L'IDENTIQUE à chaque modèle:
+   * un fallback ne tronque ni ne perd jamais le contexte. Toute autre erreur remonte; chaîne
+   * épuisée → 503.
+   */
+  private async generate(params: GenParamsNoModel): Promise<GenerateContentResponse> {
+    let lastErr: unknown;
+    for (const model of this.models) {
+      try {
+        return await this.client.models.generateContent({ ...params, model });
+      } catch (err) {
+        lastErr = err;
+        if (this.isSkippable(err)) {
+          this.logger.warn(`modèle ${model} rate-limité, fallback au suivant`);
+          continue;
+        }
+        throw err;
+      }
+    }
+    this.logger.error('tous les modèles rate-limités (chaîne épuisée)');
+    throw new ServiceUnavailableException(
+      'All AI models are rate-limited — please try again later',
+    );
   }
 
   /**
@@ -54,8 +138,7 @@ PROMPT:
 ${text.slice(0, 4000)}
 """`;
 
-    const response = await this.client.models.generateContent({
-      model: this.model,
+    const response = await this.generate({
       contents: prompt,
       config: { responseMimeType: 'application/json' },
     });
@@ -78,9 +161,23 @@ ${text.slice(0, 4000)}
     return { classification, riskLevel, sensitivityScore, categories };
   }
 
+  /**
+   * Génération JSON structurée (responseMimeType json). Pour les sorties que le backend
+   * doit parser (ex: recommandations de gouvernance). Le caller doit gérer un throw éventuel.
+   */
+  async generateJson<T = unknown>(systemInstruction: string, userQuery: string): Promise<T> {
+    const response = await this.generate({
+      contents: userQuery,
+      config: { systemInstruction, responseMimeType: 'application/json' },
+    });
+    const raw = response.text;
+    if (!raw) throw new InternalServerErrorException('Empty JSON response from model');
+    return JSON.parse(raw) as T;
+  }
+
   async chat(files: string[], query: string, context?: string): Promise<string> {
     const prompt = await this.buildPrompt(files, query, context);
-    const response = await this.client.models.generateContent({ model: this.model, contents: prompt });
+    const response = await this.generate({ contents: prompt });
     const text = response.text;
     if (!text) throw new InternalServerErrorException('Empty response from model');
     return text;
@@ -88,7 +185,27 @@ ${text.slice(0, 4000)}
 
   async *chatStream(files: string[], query: string, context?: string): AsyncGenerator<string> {
     const prompt = await this.buildPrompt(files, query, context);
-    const stream = await this.client.models.generateContentStream({ model: this.model, contents: prompt });
+    // Fallback sur l'ouverture du flux: si un modèle est rate-limité au démarrage, on tente
+    // le suivant. (Une fois le streaming engagé, on ne peut plus rebasculer.)
+    let stream: Awaited<ReturnType<typeof this.client.models.generateContentStream>> | null = null;
+    let lastErr: unknown;
+    for (const model of this.models) {
+      try {
+        stream = await this.client.models.generateContentStream({ model, contents: prompt });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (this.isSkippable(err)) {
+          this.logger.warn(`stream: modèle ${model} rate-limité, fallback au suivant`);
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!stream) {
+      this.logger.error('stream: tous les modèles rate-limités');
+      throw new ServiceUnavailableException('All AI models are rate-limited — please try again later');
+    }
     for await (const chunk of stream) {
       if (chunk.text) yield chunk.text;
     }
@@ -117,8 +234,7 @@ ${text.slice(0, 4000)}
     const toolCalls: ToolCallTrace[] = [];
 
     for (let round = 0; round < maxRounds; round++) {
-      const response = await this.client.models.generateContent({
-        model: this.model,
+      const response = await this.generate({
         contents,
         config: { systemInstruction, ...toolConfig },
       });
@@ -128,9 +244,12 @@ ${text.slice(0, 4000)}
         return { answer: response.text ?? '', toolCalls };
       }
 
-      // Rejoue le tour du modèle (la demande d'appel) avant d'y répondre.
+      // Rejoue le tour du modèle (la demande d'appel) avant d'y répondre. Tout l'historique
+      // (`contents`) est renvoyé à chaque round → un fallback de modèle ne perd JAMAIS le
+      // contexte. On retire toutefois les `thoughtSignature` (propres au modèle qui a "pensé"):
+      // les rejouer vers un AUTRE modèle de fallback peut être rejeté.
       const modelContent = response.candidates?.[0]?.content;
-      if (modelContent) contents.push(modelContent);
+      if (modelContent) contents.push(this.stripThoughtSignatures(modelContent));
 
       const responseParts: Part[] = [];
       for (const call of calls) {
@@ -150,11 +269,7 @@ ${text.slice(0, 4000)}
     }
 
     // Garde-fou: on a épuisé les tours → on force une réponse texte sans outils.
-    const final = await this.client.models.generateContent({
-      model: this.model,
-      contents,
-      config: { systemInstruction },
-    });
+    const final = await this.generate({ contents, config: { systemInstruction } });
     return { answer: final.text ?? '', toolCalls };
   }
 

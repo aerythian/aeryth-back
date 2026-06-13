@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { UsageEvent } from '../entities/usage-event.entity';
@@ -153,6 +153,66 @@ export class ContentService {
       prompt: decrypt(r.ciphertext),
       createdAt: r.createdAt,
     }));
+  }
+
+  /**
+   * Recherche sémantique sur les prompts capturés (MODE FULL). Embedding de la requête →
+   * plus proches voisins pgvector → enrichi avec metadata d'event + texte déchiffré.
+   * Accès DPO/audit (sensible): renvoie le contenu en clair. JWT requis côté controller.
+   */
+  async semanticSearch(
+    query: string,
+    k = 10,
+    userId?: string | null,
+  ): Promise<{
+    query: string;
+    results: {
+      eventRef: string;
+      userId: string | null;
+      similarity: number;
+      text: string | null;
+      classification: string | null;
+      riskLevel: string | null;
+      sensitivityScore: number | null;
+      categories: string[] | null;
+      model: string | null;
+      provider: string | null;
+      tokensIn: number | null;
+      ts: Date | null;
+    }[];
+  }> {
+    const embedding = await this.embedding.embed(query);
+    const hits = await this.vector.search(embedding, Math.min(Math.max(k, 1), 50), userId ?? null);
+    if (hits.length === 0) return { query, results: [] };
+
+    const refs = hits.map((h) => h.eventRef);
+    const [events, raws] = await Promise.all([
+      this.eventRepo.findBy({ id: In(refs) }),
+      this.rawRepo.findBy({ eventRef: In(refs) }),
+    ]);
+    const eventMap = new Map(events.map((e) => [e.id, e]));
+    const rawMap = new Map(raws.map((r) => [r.eventRef, r]));
+
+    const results = hits.map((h) => {
+      const e = eventMap.get(h.eventRef);
+      const raw = rawMap.get(h.eventRef);
+      return {
+        eventRef: h.eventRef,
+        userId: h.userId ?? e?.userId ?? raw?.userId ?? null,
+        similarity: Math.max(0, 1 - Number(h.distance)),
+        text: raw ? decrypt(raw.ciphertext) : null,
+        classification: e?.classification ?? null,
+        riskLevel: e?.riskLevel ?? null,
+        sensitivityScore: e?.sensitivityScore ?? null,
+        categories: e?.riskCategories ?? null,
+        model: e?.model ?? null,
+        provider: e?.provider ?? raw?.provider ?? null,
+        tokensIn: e?.tokensIn ?? null,
+        ts: e?.ts ?? raw?.createdAt ?? null,
+      };
+    });
+
+    return { query, results };
   }
 
   /** Effacement RGPD: supprime tout contenu brut + vecteurs d'un user. */
