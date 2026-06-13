@@ -23,6 +23,10 @@ export class UsersService {
       password: hashedPassword,
       firstName: dto.firstName ?? null,
       lastName: dto.lastName ?? null,
+      employeeId: dto.employeeId ?? null,
+      orgId: dto.orgId ?? null,
+      department: dto.department ?? null,
+      position: dto.position ?? null,
     });
     return this.usersRepository.save(user);
   }
@@ -36,7 +40,20 @@ export class UsersService {
   async findByEmailWithPassword(email: string): Promise<(User & { password: string }) | null> {
     return this.usersRepository.findOne({
       where: { email },
-      select: ['id', 'email', 'password', 'firstName', 'lastName', 'role', 'createdAt', 'updatedAt'],
+      select: [
+        'id',
+        'email',
+        'password',
+        'firstName',
+        'lastName',
+        'employeeId',
+        'orgId',
+        'department',
+        'position',
+        'role',
+        'createdAt',
+        'updatedAt',
+      ],
     }) as Promise<(User & { password: string }) | null>;
   }
 
@@ -49,6 +66,10 @@ export class UsersService {
 
     if (dto.firstName !== undefined) user.firstName = dto.firstName;
     if (dto.lastName !== undefined) user.lastName = dto.lastName;
+    if (dto.employeeId !== undefined) user.employeeId = dto.employeeId;
+    if (dto.orgId !== undefined) user.orgId = dto.orgId;
+    if (dto.department !== undefined) user.department = dto.department;
+    if (dto.position !== undefined) user.position = dto.position;
     if (dto.metadata !== undefined) user.metadata = { ...user.metadata, ...dto.metadata };
 
     return this.usersRepository.save(user);

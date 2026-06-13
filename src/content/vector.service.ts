@@ -29,11 +29,14 @@ export class VectorService implements OnModuleInit {
         `CREATE TABLE IF NOT EXISTS prompt_vectors (
            "eventRef" varchar(255) PRIMARY KEY,
            "userId" varchar(255),
+           "apiKeyId" uuid,
            label varchar(20),
            embedding vector(${this.dim}),
            "createdAt" timestamptz NOT NULL DEFAULT now()
          )`,
       );
+      // Upgrade idempotent: table créée avant l'ajout d'apiKeyId.
+      await this.ds.query(`ALTER TABLE prompt_vectors ADD COLUMN IF NOT EXISTS "apiKeyId" uuid`);
       await this.ds.query(
         `CREATE INDEX IF NOT EXISTS prompt_vectors_user_idx ON prompt_vectors ("userId")`,
       );
@@ -51,15 +54,16 @@ export class VectorService implements OnModuleInit {
   async upsertPromptVector(args: {
     eventRef: string;
     userId: string | null;
+    apiKeyId?: string | null;
     embedding: number[];
     label?: string;
   }): Promise<boolean> {
     const vec = `[${args.embedding.join(',')}]`;
     await this.ds.query(
-      `INSERT INTO prompt_vectors ("eventRef", "userId", label, embedding, "createdAt")
-       VALUES ($1, $2, $3, $4::vector, now())
-       ON CONFLICT ("eventRef") DO UPDATE SET embedding = EXCLUDED.embedding, label = EXCLUDED.label`,
-      [args.eventRef, args.userId, args.label ?? null, vec],
+      `INSERT INTO prompt_vectors ("eventRef", "userId", "apiKeyId", label, embedding, "createdAt")
+       VALUES ($1, $2, $3, $4, $5::vector, now())
+       ON CONFLICT ("eventRef") DO UPDATE SET embedding = EXCLUDED.embedding, label = EXCLUDED.label, "apiKeyId" = EXCLUDED."apiKeyId"`,
+      [args.eventRef, args.userId, args.apiKeyId ?? null, args.label ?? null, vec],
     );
     return true;
   }

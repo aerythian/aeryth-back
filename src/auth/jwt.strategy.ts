@@ -7,8 +7,10 @@ import { UserRole } from '../entities/user.entity';
 
 interface JwtPayload {
   userId: string;
+  employeeId: string | null;
   email: string;
   role: UserRole;
+  orgId: string | null;
 }
 
 @Injectable()
@@ -28,6 +30,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   validate(payload: JwtPayload) {
-    return { userId: payload.userId, email: payload.email, role: payload.role };
+    return {
+      userId: payload.userId,
+      employeeId: payload.employeeId ?? null,
+      email: payload.email,
+      role: payload.role,
+      orgId: payload.orgId ?? null,
+    };
   }
 }

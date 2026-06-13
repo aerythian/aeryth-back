@@ -7,9 +7,10 @@ import { ContentController } from './content.controller';
 import { EmbeddingService } from './embedding.service';
 import { VectorService } from './vector.service';
 import { AnalyticsModule } from '../analytics/analytics.module';
+import { AiModule } from '../ai/ai.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RawPrompt, UsageEvent]), AnalyticsModule],
+  imports: [TypeOrmModule.forFeature([RawPrompt, UsageEvent]), AnalyticsModule, AiModule],
   providers: [ContentService, EmbeddingService, VectorService],
   controllers: [ContentController],
   exports: [EmbeddingService, VectorService],

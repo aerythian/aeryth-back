@@ -5,10 +5,11 @@ import { ConfigService } from '@nestjs/config';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { ClassifyDto } from './dto/classify.dto';
-import { encrypt } from '../common/crypto.util';
+import { encrypt, decrypt } from '../common/crypto.util';
 import { ModeService } from '../analytics/mode.service';
 import { EmbeddingService } from './embedding.service';
 import { VectorService } from './vector.service';
+import { KeysService } from '../ai/keys.service';
 
 /**
  * Traitement du contenu (MODE FULL uniquement). Applique la reco de stockage (PRD §5):
@@ -30,6 +31,7 @@ export class ContentService {
     private readonly mode: ModeService,
     private readonly embedding: EmbeddingService,
     private readonly vector: VectorService,
+    private readonly keys: KeysService,
     config: ConfigService,
   ) {
     this.retentionDays = Number(config.get<string>('RAW_RETENTION_DAYS', '30'));
@@ -43,11 +45,17 @@ export class ContentService {
 
     const classification = this.classify(dto.requestBody);
 
+    // Binding employé via la clé API (le hash prime sur un userId fourni à la main).
+    const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
+    const userId = owner?.employeeId ?? dto.userId ?? null;
+    const apiKeyId = owner?.apiKeyId ?? null;
+
     // 1) Embedding → pgvector (id = eventRef, pas de texte en metadata).
     const vector = await this.embedding.embed(dto.requestBody);
     await this.vector.upsertPromptVector({
       eventRef: dto.eventRef,
-      userId: dto.userId ?? null,
+      userId,
+      apiKeyId,
       embedding: vector,
       label: classification,
     });
@@ -57,7 +65,8 @@ export class ContentService {
     await this.rawRepo.save(
       this.rawRepo.create({
         eventRef: dto.eventRef,
-        userId: dto.userId ?? null,
+        userId,
+        apiKeyId,
         provider: dto.provider ?? null,
         ciphertext: encrypt(dto.requestBody),
         purgeAfter,
@@ -91,6 +100,28 @@ export class ContentService {
       .where('purgeAfter < now()')
       .execute();
     return res.affected ?? 0;
+  }
+
+  /**
+   * Lecture DÉCHIFFRÉE d'un prompt (accès DPO/audit — sensible).
+   * Renvoie le texte en clair. À tracer en prod (qui a lu quoi).
+   */
+  async readRaw(eventRef: string): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
+    const row = await this.rawRepo.findOne({ where: { eventRef } });
+    if (!row) return null;
+    return { eventRef: row.eventRef, userId: row.userId, prompt: decrypt(row.ciphertext) };
+  }
+
+  /** Liste des derniers prompts déchiffrés (accès DPO/audit). */
+  async listRaw(limit = 20): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
+    const rows = await this.rawRepo.find({ order: { createdAt: 'DESC' }, take: limit });
+    return rows.map((r) => ({
+      eventRef: r.eventRef,
+      userId: r.userId,
+      provider: r.provider,
+      prompt: decrypt(r.ciphertext),
+      createdAt: r.createdAt,
+    }));
   }
 
   /** Effacement RGPD: supprime tout contenu brut + vecteurs d'un user. */
