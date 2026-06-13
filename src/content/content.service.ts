@@ -5,7 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { ClassifyDto } from './dto/classify.dto';
-import { encrypt } from '../common/crypto.util';
+import { encrypt, decrypt } from '../common/crypto.util';
 import { ModeService } from '../analytics/mode.service';
 import { EmbeddingService } from './embedding.service';
 import { VectorService } from './vector.service';
@@ -100,6 +100,28 @@ export class ContentService {
       .where('purgeAfter < now()')
       .execute();
     return res.affected ?? 0;
+  }
+
+  /**
+   * Lecture DÉCHIFFRÉE d'un prompt (accès DPO/audit — sensible).
+   * Renvoie le texte en clair. À tracer en prod (qui a lu quoi).
+   */
+  async readRaw(eventRef: string): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
+    const row = await this.rawRepo.findOne({ where: { eventRef } });
+    if (!row) return null;
+    return { eventRef: row.eventRef, userId: row.userId, prompt: decrypt(row.ciphertext) };
+  }
+
+  /** Liste des derniers prompts déchiffrés (accès DPO/audit). */
+  async listRaw(limit = 20): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
+    const rows = await this.rawRepo.find({ order: { createdAt: 'DESC' }, take: limit });
+    return rows.map((r) => ({
+      eventRef: r.eventRef,
+      userId: r.userId,
+      provider: r.provider,
+      prompt: decrypt(r.ciphertext),
+      createdAt: r.createdAt,
+    }));
   }
 
   /** Effacement RGPD: supprime tout contenu brut + vecteurs d'un user. */
