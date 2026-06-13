@@ -1,0 +1,102 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { ConfigService } from '@nestjs/config';
+import { RawPrompt } from '../entities/raw-prompt.entity';
+import { UsageEvent } from '../entities/usage-event.entity';
+import { ClassifyDto } from './dto/classify.dto';
+import { encrypt } from '../common/crypto.util';
+import { ModeService } from '../analytics/mode.service';
+import { EmbeddingService } from './embedding.service';
+import { VectorService } from './vector.service';
+
+/**
+ * Traitement du contenu (MODE FULL uniquement). Applique la reco de stockage (PRD §5):
+ *  - embedding du prompt           → pgvector (vecteur + metadata légère)
+ *  - prompt brut chiffré           → Postgres (raw_prompts, table séparée, rétention courte)
+ *  - classification pro/perso      → colonne sur UsageEvent (dérivé, jamais le texte)
+ *
+ * Défense en profondeur: re-vérifie le mode avant tout traitement. Si rgpd → refuse,
+ * rien n'est stocké (kill switch FR13 respecté même si le proxy se trompe).
+ */
+@Injectable()
+export class ContentService {
+  private readonly logger = new Logger(ContentService.name);
+  private readonly retentionDays: number;
+
+  constructor(
+    @InjectRepository(RawPrompt) private readonly rawRepo: Repository<RawPrompt>,
+    @InjectRepository(UsageEvent) private readonly eventRepo: Repository<UsageEvent>,
+    private readonly mode: ModeService,
+    private readonly embedding: EmbeddingService,
+    private readonly vector: VectorService,
+    config: ConfigService,
+  ) {
+    this.retentionDays = Number(config.get<string>('RAW_RETENTION_DAYS', '30'));
+  }
+
+  async classifyAndStore(dto: ClassifyDto): Promise<{ classification: string; stored: boolean }> {
+    // Garde-fou kill switch: si le mode effectif n'est pas full, on REFUSE.
+    if (!(await this.mode.isFull('global'))) {
+      throw new ForbiddenException('content-analysis désactivé (mode rgpd) — kill switch FR13');
+    }
+
+    const classification = this.classify(dto.requestBody);
+
+    // 1) Embedding → pgvector (id = eventRef, pas de texte en metadata).
+    const vector = await this.embedding.embed(dto.requestBody);
+    await this.vector.upsertPromptVector({
+      eventRef: dto.eventRef,
+      userId: dto.userId ?? null,
+      embedding: vector,
+      label: classification,
+    });
+
+    // 2) Prompt brut chiffré → Postgres (table séparée, rétention courte).
+    const purgeAfter = new Date(Date.now() + this.retentionDays * 864e5);
+    await this.rawRepo.save(
+      this.rawRepo.create({
+        eventRef: dto.eventRef,
+        userId: dto.userId ?? null,
+        provider: dto.provider ?? null,
+        ciphertext: encrypt(dto.requestBody),
+        purgeAfter,
+      }),
+    );
+
+    // 3) Classification (dérivé) sur l'event metadata si on le retrouve.
+    await this.eventRepo.update({ id: dto.eventRef }, { classification }).catch(() => undefined);
+
+    this.logger.log(`classify eventRef=${dto.eventRef} → ${classification} (embedding+raw stockés)`);
+    return { classification, stored: true };
+  }
+
+  /**
+   * Classification perso/pro — stub heuristique pour le MVP.
+   * Évolution: RAG (retrieval pgvector sur charte + golden set) + LLM-judge.
+   */
+  private classify(text: string): string {
+    const perso = /\b(vacances|recette|cadeau|copine|copain|perso|personnel|week-?end|santé|médecin)\b/i;
+    const pro = /\b(ticket|client|rapport|réunion|code|déploiement|facture|projet|sprint)\b/i;
+    if (perso.test(text) && !pro.test(text)) return 'perso';
+    if (pro.test(text)) return 'pro';
+    return 'ambigu';
+  }
+
+  /** Purge des prompts bruts expirés (rétention) — appelable par cron. */
+  async purgeExpired(): Promise<number> {
+    const res = await this.rawRepo
+      .createQueryBuilder()
+      .delete()
+      .where('purgeAfter < now()')
+      .execute();
+    return res.affected ?? 0;
+  }
+
+  /** Effacement RGPD: supprime tout contenu brut + vecteurs d'un user. */
+  async eraseUser(userId: string): Promise<void> {
+    const rows = await this.rawRepo.find({ where: { userId } });
+    await this.vector.deleteByRefs(rows.map((r) => r.eventRef));
+    await this.rawRepo.delete({ userId });
+  }
+}

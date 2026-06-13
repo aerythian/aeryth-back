@@ -4,7 +4,13 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { AiModule } from './ai/ai.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { ContentModule } from './content/content.module';
 import { User } from './entities/user.entity';
+import { UsageEvent } from './entities/usage-event.entity';
+import { RawPrompt } from './entities/raw-prompt.entity';
+import { ProcessingPolicy } from './entities/processing-policy.entity';
+import { PromptVector } from './entities/prompt-vector.entity';
 
 @Module({
   imports: [
@@ -18,7 +24,7 @@ import { User } from './entities/user.entity';
         username: config.get<string>('DB_USER', 'postgres'),
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'hackathon_db'),
-        entities: [User],
+        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, PromptVector],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
       }),
@@ -26,6 +32,8 @@ import { User } from './entities/user.entity';
     AuthModule,
     UsersModule,
     AiModule,
+    AnalyticsModule,
+    ContentModule,
   ],
 })
 export class AppModule {}

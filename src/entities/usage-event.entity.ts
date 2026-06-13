@@ -1,0 +1,58 @@
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
+
+/**
+ * Metadata d'usage LLM captée par le proxy. Source de vérité analytics.
+ * JAMAIS de contenu de prompt ici (cf. PRD §5 — pattern index/source-of-truth).
+ */
+@Entity('usage_events')
+@Index(['userId', 'ts'])
+@Index(['provider', 'ts'])
+export class UsageEvent {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ type: 'uuid', nullable: true })
+  orgId: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  userId: string | null;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  appSource: string | null;
+
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  provider: string | null;
+
+  @Column({ type: 'varchar', length: 20, default: 'approved' })
+  toolStatus: string; // approved | shadow | unknown
+
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  model: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  tokensIn: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  tokensOut: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 6, default: 0 })
+  costUsd: string;
+
+  @Column({ type: 'numeric', precision: 10, scale: 4, nullable: true })
+  co2g: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  latencyMs: number | null;
+
+  @Column({ type: 'varchar', length: 255 })
+  host: string;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  classification: string | null; // pro | perso | ambigu | null
+
+  @Column({ type: 'timestamptz' })
+  ts: Date;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+}
