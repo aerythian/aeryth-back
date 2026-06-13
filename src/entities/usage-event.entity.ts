@@ -55,6 +55,18 @@ export class UsageEvent {
   @Column({ type: 'varchar', length: 20, nullable: true })
   classification: string | null; // pro | perso | ambigu | null
 
+  /** Niveau de risque d'exposition (LLM-judge, mode full). */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  riskLevel: string | null; // low | medium | high | null
+
+  /** Score de sensibilité 0-100 (LLM-judge, mode full). */
+  @Column({ type: 'int', nullable: true })
+  sensitivityScore: number | null;
+
+  /** Catégories de données sensibles détectées (LLM-judge, mode full). */
+  @Column({ type: 'jsonb', nullable: true })
+  riskCategories: string[] | null;
+
   @Column({ type: 'timestamptz' })
   ts: Date;
 

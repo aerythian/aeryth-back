@@ -46,7 +46,11 @@ export class OpenRouterService {
   ): Promise<CreatedKey> {
     const body: Record<string, unknown> = { name };
     if (opts.limitUsd != null) body.limit = opts.limitUsd;
-    if (opts.creatorUserId) body.creator_user_id = opts.creatorUserId;
+    // creator_user_id n'est accepté que pour les clés "organization-owned" (sinon 400).
+    // Hors compte org, on l'omet — le binding employé est de toute façon assuré côté DB (api_keys).
+    if (opts.creatorUserId && this.config.get<string>('OPENROUTER_ORG_OWNED') === 'true') {
+      body.creator_user_id = opts.creatorUserId;
+    }
 
     const res = await fetch(`${this.baseUrl}/keys`, {
       method: 'POST',

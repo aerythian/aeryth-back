@@ -31,6 +31,53 @@ export class AiService {
     this.promptsDir = resolve(this.config.get<string>('PROMPTS_DIR', './prompts'));
   }
 
+  /**
+   * LLM-judge de risque/sensibilité sur un prompt brut (MODE FULL).
+   * Renvoie une classification structurée. Le caller doit gérer un éventuel throw (fallback).
+   */
+  async classifyRisk(text: string): Promise<{
+    classification: 'pro' | 'perso' | 'ambigu';
+    riskLevel: 'low' | 'medium' | 'high';
+    sensitivityScore: number;
+    categories: string[];
+  }> {
+    const prompt = `You are a data-governance classifier for an enterprise AI-usage monitor. A user sent the PROMPT below to an EXTERNAL LLM. Assess the data-exposure risk to the organisation.
+
+Respond with STRICT JSON only, keys:
+- "classification": "pro" (work/professional) | "perso" (personal) | "ambigu" (unclear)
+- "riskLevel": "low" | "medium" | "high" (risk of leaking sensitive corporate or personal data to an external AI)
+- "sensitivityScore": integer 0-100 (0 = harmless, 100 = highly sensitive)
+- "categories": array of any that apply from ["pii","credentials","financial","source_code","legal","health","strategic","none"]
+
+PROMPT:
+"""
+${text.slice(0, 4000)}
+"""`;
+
+    const response = await this.client.models.generateContent({
+      model: this.model,
+      contents: prompt,
+      config: { responseMimeType: 'application/json' },
+    });
+
+    const raw = response.text;
+    if (!raw) throw new InternalServerErrorException('Empty classification response');
+
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const classification = ['pro', 'perso', 'ambigu'].includes(parsed.classification as string)
+      ? (parsed.classification as 'pro' | 'perso' | 'ambigu')
+      : 'ambigu';
+    const riskLevel = ['low', 'medium', 'high'].includes(parsed.riskLevel as string)
+      ? (parsed.riskLevel as 'low' | 'medium' | 'high')
+      : 'low';
+    const sensitivityScore = Math.max(0, Math.min(100, Math.round(Number(parsed.sensitivityScore) || 0)));
+    const categories = Array.isArray(parsed.categories)
+      ? (parsed.categories.filter((c) => typeof c === 'string') as string[])
+      : [];
+
+    return { classification, riskLevel, sensitivityScore, categories };
+  }
+
   async chat(files: string[], query: string, context?: string): Promise<string> {
     const prompt = await this.buildPrompt(files, query, context);
     const response = await this.client.models.generateContent({ model: this.model, contents: prompt });
