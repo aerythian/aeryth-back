@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { UserRole } from '../entities/user.entity';
+import { UsersService } from '../users/users.service';
 
 interface JwtPayload {
   userId: string;
@@ -15,7 +16,10 @@ interface JwtPayload {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private configService: ConfigService) {
+  constructor(
+    private configService: ConfigService,
+    private readonly users: UsersService,
+  ) {
     const jwtSecret = configService.get<string>('JWT_SECRET');
     if (!jwtSecret) throw new Error('JWT_SECRET must be set');
 
@@ -29,13 +33,20 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  validate(payload: JwtPayload) {
+  async validate(payload: JwtPayload) {
+    // L'orgId du token est figé à l'inscription (souvent null car le compte est
+    // provisionné après). On le re-résout depuis la DB pour un cloisonnement fiable.
+    let orgId = payload.orgId ?? null;
+    if (!orgId) {
+      const user = await this.users.findById(payload.userId).catch(() => null);
+      orgId = user?.orgId ?? null;
+    }
     return {
       userId: payload.userId,
       employeeId: payload.employeeId ?? null,
       email: payload.email,
       role: payload.role,
-      orgId: payload.orgId ?? null,
+      orgId,
     };
   }
 }

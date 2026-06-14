@@ -43,7 +43,7 @@ export class AssistantService {
     // kill switch rgpd: ce sont précisément eux qui pilotent la conformité (DPO/admin).
     const contentAllowed = user.role === UserRole.ADMIN || user.role === UserRole.DPO;
 
-    const tools: AiTool[] = [this.usageTool()];
+    const tools: AiTool[] = [this.usageTool(user.orgId ?? null)];
     if (contentAllowed) tools.push(this.semanticTool());
 
     const { answer, toolCalls } = await this.ai.generateWithTools({
@@ -541,7 +541,7 @@ export class AssistantService {
     ].join('\n');
   }
 
-  private usageTool(): AiTool {
+  private usageTool(orgId: string | null): AiTool {
     return {
       declaration: {
         name: 'query_usage',
@@ -567,7 +567,7 @@ export class AssistantService {
         },
       },
       handler: (args) =>
-        this.analytics.queryUsage({
+        this.analytics.queryUsage(orgId, {
           dateFrom: this.str(args.dateFrom),
           dateTo: this.str(args.dateTo),
           model: this.str(args.model),

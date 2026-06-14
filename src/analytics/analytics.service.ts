@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
+import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
-import { computeCostUsd, computeCo2g, providerForModel } from '../common/pricing.util';
+import { providerForModel } from '../common/pricing.util';
+import { PricingService } from '../catalog/pricing.service';
 import { KeysService } from '../ai/keys.service';
 
 /** Filtres typés pour l'interrogation des metadata d'usage (alternative sûre au text-to-SQL). */
@@ -34,20 +36,52 @@ export class AnalyticsService {
   constructor(
     @InjectRepository(UsageEvent)
     private readonly repo: Repository<UsageEvent>,
+    @InjectRepository(Member)
+    private readonly members: Repository<Member>,
     private readonly keys: KeysService,
+    private readonly pricing: PricingService,
   ) {}
 
-  /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (pas dans le proxy). */
+  /**
+   * Résout l'org (account) propriétaire d'un event depuis le userId résolu par le proxy.
+   * Nos clés d'ingestion attribuent `userId = memberId` → member.accountId = org.
+   * Renvoie null si non résolu (event non rattaché à une org).
+   */
+  private async resolveOrgId(userId: string | null): Promise<string | null> {
+    if (!userId) return null;
+    // Clé machine (non nominative) : userId = "member:<accountId>" → org directe.
+    if (userId.startsWith('member:')) return userId.slice('member:'.length) || null;
+    // Clé nominative : userId = memberId → member.accountId = org.
+    const member = await this.members.findOne({ where: { id: userId } });
+    return member?.accountId ?? null;
+  }
+
+  /** Applique le cloisonnement org sur une requête events. orgId requis pour tout read dashboard. */
+  private scope(
+    qb: ReturnType<Repository<UsageEvent>['createQueryBuilder']>,
+    orgId: string | null,
+  ): ReturnType<Repository<UsageEvent>['createQueryBuilder']> {
+    // Pas d'org → ne rien renvoyer (jamais de fuite cross-org).
+    if (!orgId) return qb.andWhere('1 = 0');
+    return qb.andWhere('e.orgId = :orgId', { orgId });
+  }
+
+  /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (tarifs DB / OpenRouter). */
   async ingest(dto: IngestEventDto): Promise<UsageEvent> {
-    const cost = computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
-    const co2 = computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
+    const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
+    const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
     // Binding employé via la clé API. Le hash prime sur un userId fourni à la main.
     const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
 
+    // Cloisonnement org : on résout l'account propriétaire depuis l'identité attribuée
+    // (userId = memberId pour nos clés d'ingestion). Sans ça les events fuient cross-org.
+    const resolvedUserId = owner?.employeeId ?? dto.userId ?? null;
+    const orgId = owner?.orgId ?? (await this.resolveOrgId(resolvedUserId));
+
     const event = this.repo.create({
-      orgId: owner?.orgId ?? null,
-      userId: owner?.employeeId ?? dto.userId ?? null,
+      orgId,
+      userId: resolvedUserId,
       apiKeyId: owner?.apiKeyId ?? null,
       appSource: dto.appSource ?? null,
       provider: dto.provider ?? null,
@@ -69,12 +103,13 @@ export class AnalyticsService {
    * Interrogation paramétrée des metadata d'usage. Tous les filtres sont liés (pas de SQL
    * concaténé); le groupBy passe par une allowlist. Exposé au LLM comme outil `query_usage`.
    */
-  async queryUsage(q: UsageQuery): Promise<{
+  async queryUsage(orgId: string | null, q: UsageQuery): Promise<{
     filters: UsageQuery;
     totals: { eventCount: number; totalCostUsd: number; totalCo2g: number; totalTokens: number };
     groups: { key: string | null; count: number; costUsd: number; co2g: number; tokens: number }[];
   }> {
     const applyFilters = (qb: ReturnType<Repository<UsageEvent>['createQueryBuilder']>) => {
+      this.scope(qb, orgId);
       if (q.dateFrom) qb.andWhere('e.ts >= :dateFrom', { dateFrom: q.dateFrom });
       if (q.dateTo) qb.andWhere('e.ts <= :dateTo', { dateTo: q.dateTo });
       if (q.model) qb.andWhere('e.model = :model', { model: q.model });
@@ -126,7 +161,7 @@ export class AnalyticsService {
   }
 
   /** Récapitulatif global pour le dashboard (coût, tokens, mix modèles, shadow). */
-  async summary(): Promise<{
+  async summary(orgId: string | null, userIds?: string[] | null): Promise<{
     totalCostUsd: number;
     totalCo2g: number;
     totalTokens: number;
@@ -136,36 +171,52 @@ export class AnalyticsService {
     shadowToolCount: number;
     topUsers: { userId: string; costUsd: number }[];
   }> {
-    const totals = await this.repo
-      .createQueryBuilder('e')
-      .select('COALESCE(SUM(e.costUsd),0)', 'cost')
-      .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
-      .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
-      .addSelect('COUNT(*)', 'cnt')
-      .addSelect('COUNT(DISTINCT e.userId)', 'users')
-      .getRawOne<{ cost: string; co2: string; tokens: string; cnt: string; users: string }>();
+    // Filtre équipe (dashboard par team) : restreint aux events des membres fournis.
+    // `userIds = []` (équipe sans aucun émetteur) -> impossible WHERE pour ne rien renvoyer.
+    const team = userIds != null;
+    const teamWhere = (qb: ReturnType<Repository<UsageEvent>['createQueryBuilder']>) => {
+      this.scope(qb, orgId);
+      if (!team) return qb;
+      if (userIds!.length === 0) return qb.andWhere('1 = 0');
+      return qb.andWhere('e.userId IN (:...userIds)', { userIds });
+    };
 
-    const byModel = await this.repo
-      .createQueryBuilder('e')
-      .select('e.model', 'model')
-      .addSelect('COUNT(*)', 'count')
-      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
-      .where('e.model IS NOT NULL')
+    const totals = await teamWhere(
+      this.repo
+        .createQueryBuilder('e')
+        .select('COALESCE(SUM(e.costUsd),0)', 'cost')
+        .addSelect('COALESCE(SUM(e.co2g),0)', 'co2')
+        .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
+        .addSelect('COUNT(*)', 'cnt')
+        .addSelect('COUNT(DISTINCT e.userId)', 'users'),
+    ).getRawOne<{ cost: string; co2: string; tokens: string; cnt: string; users: string }>();
+
+    const byModel = await teamWhere(
+      this.repo
+        .createQueryBuilder('e')
+        .select('e.model', 'model')
+        .addSelect('COUNT(*)', 'count')
+        .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+        .where('e.model IS NOT NULL'),
+    )
       .groupBy('e.model')
       .orderBy('count', 'DESC')
       .getRawMany<{ model: string; count: string; cost: string }>();
 
-    const shadow = await this.repo
-      .createQueryBuilder('e')
-      .select('COUNT(DISTINCT e.host)', 'cnt')
-      .where("e.toolStatus = 'shadow'")
-      .getRawOne<{ cnt: string }>();
+    const shadow = await teamWhere(
+      this.repo
+        .createQueryBuilder('e')
+        .select('COUNT(DISTINCT e.host)', 'cnt')
+        .where("e.toolStatus = 'shadow'"),
+    ).getRawOne<{ cnt: string }>();
 
-    const topUsers = await this.repo
-      .createQueryBuilder('e')
-      .select('e.userId', 'userId')
-      .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
-      .where('e.userId IS NOT NULL')
+    const topUsers = await teamWhere(
+      this.repo
+        .createQueryBuilder('e')
+        .select('e.userId', 'userId')
+        .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
+        .where('e.userId IS NOT NULL'),
+    )
       .groupBy('e.userId')
       .orderBy('cost', 'DESC')
       .limit(10)
@@ -185,15 +236,18 @@ export class AnalyticsService {
 
   /** Tendance d'usage par jour sur les `days` derniers jours (pour le graphe dashboard). */
   async timeseries(
+    orgId: string | null,
     days = 30,
   ): Promise<{ date: string; eventCount: number; costUsd: number; tokens: number }[]> {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect('COUNT(*)', 'count')
       .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
       .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
-      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days });
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .orderBy("date_trunc('day', e.ts)", 'ASC')
       .getRawMany<{ date: string; count: string; cost: string; tokens: string }>();
@@ -207,7 +261,7 @@ export class AnalyticsService {
   }
 
   /** Agrégats d'usage PAR utilisateur (table classement du dashboard Users). */
-  async usersBreakdown(): Promise<
+  async usersBreakdown(orgId: string | null): Promise<
     {
       userId: string;
       eventCount: number;
@@ -218,7 +272,7 @@ export class AnalyticsService {
       shadowCount: number;
     }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.userId', 'userId')
       .addSelect('COUNT(*)', 'count')
@@ -227,7 +281,9 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
       .addSelect('COUNT(DISTINCT e.model)', 'models')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
-      .where('e.userId IS NOT NULL')
+      .where('e.userId IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.userId')
       .orderBy('cost', 'DESC')
       .getRawMany<{
@@ -253,9 +309,10 @@ export class AnalyticsService {
 
   /** Détail des modèles utilisés par un utilisateur (drill-down dashboard Users). */
   async userModels(
+    orgId: string | null,
     userId: string,
   ): Promise<{ model: string; provider: string | null; count: number; costUsd: number; tokens: number }[]> {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.model', 'model')
       .addSelect('MAX(e.provider)', 'provider')
@@ -263,7 +320,9 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
       .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
       .where('e.userId = :userId', { userId })
-      .andWhere('e.model IS NOT NULL')
+      .andWhere('e.model IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.model')
       .orderBy('cost', 'DESC')
       .getRawMany<{ model: string; provider: string | null; count: string; cost: string; tokens: string }>();
@@ -279,9 +338,10 @@ export class AnalyticsService {
 
   /** Destinations shadow utilisées par UN utilisateur (drill-down Risk). */
   async userShadowHosts(
+    orgId: string | null,
     userId: string,
   ): Promise<{ host: string; provider: string | null; count: number; tokensIn: number; costUsd: number }[]> {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.host', 'host')
       .addSelect('MAX(e.provider)', 'provider')
@@ -289,7 +349,9 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.tokensIn),0)', 'tokensIn')
       .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
       .where('e.userId = :userId', { userId })
-      .andWhere("e.toolStatus = 'shadow'")
+      .andWhere("e.toolStatus = 'shadow'");
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.host')
       .orderBy('"tokensIn"', 'DESC')
       .getRawMany<{ host: string; provider: string | null; count: string; tokensIn: string; cost: string }>();
@@ -304,11 +366,13 @@ export class AnalyticsService {
   }
 
   /** Répartition par statut d'outil (approved / shadow / unknown) — donut Users. */
-  async toolStatusBreakdown(): Promise<{ status: string; count: number }[]> {
-    const rows = await this.repo
+  async toolStatusBreakdown(orgId: string | null): Promise<{ status: string; count: number }[]> {
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.toolStatus', 'status')
-      .addSelect('COUNT(*)', 'count')
+      .addSelect('COUNT(*)', 'count');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.toolStatus')
       .orderBy('count', 'DESC')
       .getRawMany<{ status: string; count: string }>();
@@ -317,7 +381,7 @@ export class AnalyticsService {
   }
 
   /** Agrégats d'usage PAR modèle (table + charts du dashboard Models). */
-  async modelsBreakdown(): Promise<
+  async modelsBreakdown(orgId: string | null): Promise<
     {
       model: string;
       provider: string | null;
@@ -332,7 +396,7 @@ export class AnalyticsService {
       shadowCount: number;
     }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.model', 'model')
       .addSelect('MAX(e.provider)', 'provider')
@@ -344,7 +408,9 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.tokensOut),0)', 'tout')
       .addSelect('COALESCE(AVG(e.latencyMs),0)', 'latency')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
-      .where('e.model IS NOT NULL')
+      .where('e.model IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.model')
       .orderBy('cost', 'DESC')
       .getRawMany<{
@@ -381,15 +447,18 @@ export class AnalyticsService {
 
   /** Tendance d'usage par modèle et par jour (multi-lignes du dashboard Models). */
   async modelsTimeseries(
+    orgId: string | null,
     days = 30,
   ): Promise<{ date: string; model: string; eventCount: number }[]> {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect('e.model', 'model')
       .addSelect('COUNT(*)', 'count')
       .where('e.model IS NOT NULL')
-      .andWhere("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .andWhere("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days });
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .addGroupBy('e.model')
       .orderBy("date_trunc('day', e.ts)", 'ASC')
@@ -399,7 +468,7 @@ export class AnalyticsService {
   }
 
   /** Récapitulatif RISQUE — shadow AI, classification (RGPD). Dashboard Risk. */
-  async riskSummary(): Promise<{
+  async riskSummary(orgId: string | null): Promise<{
     totalEvents: number;
     approvedEvents: number;
     shadowEvents: number;
@@ -413,7 +482,7 @@ export class AnalyticsService {
     personalUseShare: number;
     classification: { classification: string; count: number }[];
   }> {
-    const t = await this.repo
+    const tQb = this.repo
       .createQueryBuilder('e')
       .select('COUNT(*)', 'total')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
@@ -423,23 +492,26 @@ export class AnalyticsService {
       .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'shadowTokensIn')
       .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'persoEvents')
       .addSelect("COUNT(DISTINCT e.userId) FILTER (WHERE e.toolStatus = 'shadow')", 'shadowUsers')
-      .addSelect("COUNT(DISTINCT e.host) FILTER (WHERE e.toolStatus = 'shadow')", 'shadowHosts')
-      .getRawOne<{
-        total: string;
-        approved: string;
-        shadow: string;
-        unknown: string;
-        shadowCost: string;
-        shadowTokensIn: string;
-        persoEvents: string;
-        shadowUsers: string;
-        shadowHosts: string;
-      }>();
+      .addSelect("COUNT(DISTINCT e.host) FILTER (WHERE e.toolStatus = 'shadow')", 'shadowHosts');
+    this.scope(tQb, orgId);
+    const t = await tQb.getRawOne<{
+      total: string;
+      approved: string;
+      shadow: string;
+      unknown: string;
+      shadowCost: string;
+      shadowTokensIn: string;
+      persoEvents: string;
+      shadowUsers: string;
+      shadowHosts: string;
+    }>();
 
-    const cls = await this.repo
+    const clsQb = this.repo
       .createQueryBuilder('e')
       .select("COALESCE(e.classification, 'unclassified')", 'classification')
-      .addSelect('COUNT(*)', 'count')
+      .addSelect('COUNT(*)', 'count');
+    this.scope(clsQb, orgId);
+    const cls = await clsQb
       .groupBy('e.classification')
       .orderBy('count', 'DESC')
       .getRawMany<{ classification: string; count: string }>();
@@ -464,10 +536,10 @@ export class AnalyticsService {
   }
 
   /** Destinations shadow (hôtes non approuvés) — dashboard Risk. */
-  async shadowHosts(): Promise<
+  async shadowHosts(orgId: string | null): Promise<
     { host: string; provider: string | null; count: number; costUsd: number; tokensIn: number; userCount: number }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.host', 'host')
       .addSelect('MAX(e.provider)', 'provider')
@@ -475,7 +547,9 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
       .addSelect('COALESCE(SUM(e.tokensIn),0)', 'tokensIn')
       .addSelect('COUNT(DISTINCT e.userId)', 'users')
-      .where("e.toolStatus = 'shadow'")
+      .where("e.toolStatus = 'shadow'");
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.host')
       .orderBy('"tokensIn"', 'DESC')
       .getRawMany<{ host: string; provider: string | null; count: string; cost: string; tokensIn: string; users: string }>();
@@ -491,7 +565,7 @@ export class AnalyticsService {
   }
 
   /** Utilisateurs avec usage shadow (offenders) — dashboard Risk. */
-  async shadowUsers(): Promise<
+  async shadowUsers(orgId: string | null): Promise<
     {
       userId: string;
       shadowCount: number;
@@ -502,7 +576,7 @@ export class AnalyticsService {
       totalEvents: number;
     }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.userId', 'userId')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'count')
@@ -511,7 +585,9 @@ export class AnalyticsService {
       .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'tokensIn')
       .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'perso')
       .addSelect('COUNT(*)', 'total')
-      .where('e.userId IS NOT NULL')
+      .where('e.userId IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.userId')
       .having("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow') > 0 OR COUNT(*) FILTER (WHERE e.classification = 'perso') > 0")
       .orderBy('"tokensIn"', 'DESC')
@@ -537,17 +613,19 @@ export class AnalyticsService {
   }
 
   /** Accès approuvé vs shadow PAR fournisseur (off-channel) — dashboard Risk. */
-  async riskByProvider(): Promise<
+  async riskByProvider(orgId: string | null): Promise<
     { provider: string; approved: number; shadow: number; unknown: number; total: number }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.provider', 'provider')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
       .addSelect('COUNT(*)', 'total')
-      .where('e.provider IS NOT NULL')
+      .where('e.provider IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.provider')
       .orderBy('shadow', 'DESC')
       .getRawMany<{ provider: string; approved: string; shadow: string; unknown: string; total: string }>();
@@ -637,15 +715,18 @@ export class AnalyticsService {
 
   /** Tendance du risque par jour (approved / shadow / unknown) — dashboard Risk. */
   async riskTimeseries(
+    orgId: string | null,
     days = 30,
   ): Promise<{ date: string; approved: number; shadow: number; unknown: number }[]> {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
-      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days })
+      .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days });
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .orderBy("date_trunc('day', e.ts)", 'ASC')
       .getRawMany<{ date: string; approved: string; shadow: string; unknown: string }>();

@@ -50,9 +50,10 @@ export class AnalyticsController {
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
-  @ApiOperation({ summary: 'Dashboard summary (cost, tokens, model mix, shadow AI)' })
-  async summary() {
-    return this.analytics.summary();
+  @ApiOperation({ summary: 'Dashboard summary (cost, tokens, model mix, shadow AI). Optional team filter via userIds.' })
+  async summary(@Req() req: AuthenticatedRequest, @Query('userIds') userIds?: string) {
+    const ids = userIds ? userIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    return this.analytics.summary(req.user.orgId ?? null, ids);
   }
 
   /** Tendance d'usage par jour — graphe dashboard. JWT requis. */
@@ -61,9 +62,9 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Daily usage trend (events, cost, tokens) over the last N days' })
-  async timeseries(@Query('days') days?: string) {
+  async timeseries(@Req() req: AuthenticatedRequest, @Query('days') days?: string) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
-    return this.analytics.timeseries(n);
+    return this.analytics.timeseries(req.user.orgId ?? null, n);
   }
 
   /** Classement d'usage par utilisateur — dashboard Users. JWT requis. */
@@ -72,8 +73,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-user usage breakdown (events, cost, tokens, CO2, models, shadow)' })
-  async usersBreakdown() {
-    return this.analytics.usersBreakdown();
+  async usersBreakdown(@Req() req: AuthenticatedRequest) {
+    return this.analytics.usersBreakdown(req.user.orgId ?? null);
   }
 
   /** Répartition approved/shadow/unknown — donut Users. JWT requis. */
@@ -82,8 +83,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Tool-status split (approved / shadow / unknown)' })
-  async toolStatus() {
-    return this.analytics.toolStatusBreakdown();
+  async toolStatus(@Req() req: AuthenticatedRequest) {
+    return this.analytics.toolStatusBreakdown(req.user.orgId ?? null);
   }
 
   /** Classement d'usage par modèle — dashboard Models. JWT requis. */
@@ -92,8 +93,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model usage (requests, users, cost, tokens, CO2, latency, shadow)' })
-  async modelsBreakdown() {
-    return this.analytics.modelsBreakdown();
+  async modelsBreakdown(@Req() req: AuthenticatedRequest) {
+    return this.analytics.modelsBreakdown(req.user.orgId ?? null);
   }
 
   /** Tendance d'usage par modèle et par jour — multi-lignes Models. JWT requis. */
@@ -102,9 +103,9 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model daily usage trend over the last N days' })
-  async modelsTimeseries(@Query('days') days?: string) {
+  async modelsTimeseries(@Req() req: AuthenticatedRequest, @Query('days') days?: string) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
-    return this.analytics.modelsTimeseries(n);
+    return this.analytics.modelsTimeseries(req.user.orgId ?? null, n);
   }
 
   /** Récapitulatif risque (shadow AI, classification). JWT requis. */
@@ -113,8 +114,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Risk summary (shadow AI counts, cost, users, hosts, classification)' })
-  async riskSummary() {
-    return this.analytics.riskSummary();
+  async riskSummary(@Req() req: AuthenticatedRequest) {
+    return this.analytics.riskSummary(req.user.orgId ?? null);
   }
 
   /** Destinations shadow (hôtes non approuvés). JWT requis. */
@@ -123,8 +124,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Unapproved (shadow) destination hosts' })
-  async shadowHosts() {
-    return this.analytics.shadowHosts();
+  async shadowHosts(@Req() req: AuthenticatedRequest) {
+    return this.analytics.shadowHosts(req.user.orgId ?? null);
   }
 
   /** Utilisateurs avec usage shadow. JWT requis. */
@@ -133,8 +134,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Users with shadow-AI usage (offenders)' })
-  async shadowUsers() {
-    return this.analytics.shadowUsers();
+  async shadowUsers(@Req() req: AuthenticatedRequest) {
+    return this.analytics.shadowUsers(req.user.orgId ?? null);
   }
 
   /** Accès approuvé vs shadow par fournisseur (off-channel). JWT requis. */
@@ -143,8 +144,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Approved vs shadow access per provider (off-channel usage)' })
-  async riskByProvider() {
-    return this.analytics.riskByProvider();
+  async riskByProvider(@Req() req: AuthenticatedRequest) {
+    return this.analytics.riskByProvider(req.user.orgId ?? null);
   }
 
   /** Tendance du risque par jour. JWT requis. */
@@ -153,9 +154,9 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Daily approved/shadow/unknown counts over the last N days' })
-  async riskTimeseries(@Query('days') days?: string) {
+  async riskTimeseries(@Req() req: AuthenticatedRequest, @Query('days') days?: string) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
-    return this.analytics.riskTimeseries(n);
+    return this.analytics.riskTimeseries(req.user.orgId ?? null, n);
   }
 
   /** Classement utilisateurs par usage personnel/sensible — dashboard Prompts. JWT requis. */
@@ -184,8 +185,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model usage for a single user (count, cost, tokens)' })
-  async userModels(@Param('userId') userId: string) {
-    return this.analytics.userModels(userId);
+  async userModels(@Req() req: AuthenticatedRequest, @Param('userId') userId: string) {
+    return this.analytics.userModels(req.user.orgId ?? null, userId);
   }
 
   /** Destinations shadow utilisées par un utilisateur (drill-down Risk). JWT requis. */
@@ -194,7 +195,7 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-host shadow usage for a single user (count, tokens exposed, cost)' })
-  async userShadowHosts(@Param('userId') userId: string) {
-    return this.analytics.userShadowHosts(userId);
+  async userShadowHosts(@Req() req: AuthenticatedRequest, @Param('userId') userId: string) {
+    return this.analytics.userShadowHosts(req.user.orgId ?? null, userId);
   }
 }

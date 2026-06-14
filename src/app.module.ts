@@ -10,7 +10,12 @@ import { AssistantModule } from './assistant/assistant.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { DevicesModule } from './devices/devices.module';
+import { OrgModule } from './org/org.module';
 import { User } from './entities/user.entity';
+import { Account } from './entities/account.entity';
+import { Workspace } from './entities/workspace.entity';
+import { Member } from './entities/member.entity';
+import { IngestionKey } from './entities/ingestion-key.entity';
 import { UsageEvent } from './entities/usage-event.entity';
 import { RawPrompt } from './entities/raw-prompt.entity';
 import { ProcessingPolicy } from './entities/processing-policy.entity';
@@ -19,6 +24,7 @@ import { Device } from './entities/device.entity';
 import { KeyIdentity } from './devices/key-identity.entity';
 import { AiProvider } from './entities/ai-provider.entity';
 import { AiModel } from './entities/ai-model.entity';
+import { ModelPricing } from './entities/model-pricing.entity';
 
 @Module({
   imports: [
@@ -34,7 +40,7 @@ import { AiModel } from './entities/ai-model.entity';
         database: config.get<string>('DB_NAME', 'hackathon_db'),
         // NB: prompt_vectors est géré hors TypeORM par VectorService (colonne pgvector
         // que `synchronize` ne sait pas typer et dropperait à chaque boot).
-        entities: [User, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel],
+        entities: [User, Account, Workspace, Member, IngestionKey, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel, ModelPricing],
         synchronize: true,
         logging: config.get<string>('NODE_ENV') === 'development',
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
@@ -52,6 +58,7 @@ import { AiModel } from './entities/ai-model.entity';
     DashboardModule,
     CatalogModule,
     DevicesModule,
+    OrgModule,
   ],
 })
 export class AppModule {}

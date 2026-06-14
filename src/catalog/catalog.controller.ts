@@ -4,13 +4,18 @@ import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PrivilegedGuard } from '../common/privileged.guard';
 import { CatalogService } from './catalog.service';
+import { PricingService } from './pricing.service';
 import { CreateProviderDto, UpdateProviderDto } from './dto/provider.dto';
 import { CreateModelDto, UpdateModelDto } from './dto/model.dto';
+import { UpdatePricingDto } from './dto/pricing.dto';
 
 @ApiTags('catalog')
 @Controller('catalog')
 export class CatalogController {
-  constructor(private readonly catalog: CatalogService) {}
+  constructor(
+    private readonly catalog: CatalogService,
+    private readonly pricing: PricingService,
+  ) {}
 
   /** Poll proxy → catalogue effectif (token partagé, comme /analytics/mode). */
   @Get()
@@ -91,5 +96,37 @@ export class CatalogController {
   @ApiOperation({ summary: 'Remove a model entry' })
   deleteModel(@Param('id') id: string) {
     return this.catalog.deleteModel(id);
+  }
+
+  // --- tarifs token + CO2 ---
+  @Get('pricing')
+  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'List per-model pricing (USD/token) + CO2 factor' })
+  listPricing() {
+    return this.pricing.listPricing();
+  }
+
+  @Post('pricing/sync')
+  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Resync token prices from OpenRouter /models' })
+  syncPricing() {
+    return this.pricing.sync();
+  }
+
+  @Patch('pricing/:model')
+  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Override price/CO2 for a model (marks it manual)' })
+  updatePricing(@Param('model') model: string, @Body() dto: UpdatePricingDto) {
+    return this.pricing.upsertManual(model, {
+      ...(dto.priceIn != null ? { priceIn: String(dto.priceIn) } : {}),
+      ...(dto.priceOut != null ? { priceOut: String(dto.priceOut) } : {}),
+      ...(dto.co2Per1k != null ? { co2Per1k: String(dto.co2Per1k) } : {}),
+    });
   }
 }

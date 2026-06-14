@@ -9,5 +9,6 @@ import { DevicesController } from './devices.controller';
   imports: [TypeOrmModule.forFeature([Device, KeyIdentity])],
   providers: [DevicesService],
   controllers: [DevicesController],
+  exports: [DevicesService],
 })
 export class DevicesModule {}

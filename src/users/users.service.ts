@@ -37,6 +37,11 @@ export class UsersService {
     return user;
   }
 
+  /** Partial update (e.g. binding orgId on first account provisioning). */
+  async update(id: string, patch: { orgId?: string | null; department?: string | null; position?: string | null }): Promise<void> {
+    await this.usersRepository.update(id, patch);
+  }
+
   async findByEmailWithPassword(email: string): Promise<(User & { password: string }) | null> {
     return this.usersRepository.findOne({
       where: { email },
