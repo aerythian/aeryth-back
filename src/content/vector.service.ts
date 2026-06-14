@@ -70,31 +70,38 @@ export class VectorService implements OnModuleInit {
 
   /**
    * Recherche les k prompts les plus proches (similarité cosinus). Pour reformulations/RAG.
-   * `userId` optionnel: restreint aux prompts d'un employé (drill-down dashboard Prompts).
+   * `orgId` REQUIS pour le cloisonnement multi-tenant. Le lien vecteur→org passe par
+   * `prompt_vectors."userId"` (= memberId, comme l'attribution des events) :
+   *   - clé nominative  : userId = members.id      → members.accountId = org
+   *   - clé machine     : userId = "member:<orgId>"→ org directe
+   * Tout vecteur non rattaché (IP brute, autre org) est exclu — fail-closed.
+   * `userId` optionnel: restreint EN PLUS aux prompts d'un employé (drill-down dashboard).
    */
   async search(
     embedding: number[],
     k = 5,
     userId?: string | null,
+    orgId?: string | null,
   ): Promise<{ eventRef: string; userId: string | null; distance: number }[]> {
     const vec = `[${embedding.join(',')}]`;
+    // Sans orgId, aucun cloisonnement possible → on ne renvoie rien (fail-closed).
+    if (!orgId) return [];
+    // $1=vec $2=k $3=orgId $4="member:<orgId>"
+    const params: unknown[] = [vec, k, orgId, `member:${orgId}`];
+    let userFilter = '';
     if (userId) {
-      return this.ds.query(
-        `SELECT "eventRef", "userId", (embedding <=> $1::vector) AS distance
-         FROM prompt_vectors
-         WHERE embedding IS NOT NULL AND "userId" = $3
-         ORDER BY embedding <=> $1::vector
-         LIMIT $2`,
-        [vec, k, userId],
-      );
+      params.push(userId);
+      userFilter = `AND pv."userId" = $5`;
     }
     return this.ds.query(
-      `SELECT "eventRef", "userId", (embedding <=> $1::vector) AS distance
-       FROM prompt_vectors
-       WHERE embedding IS NOT NULL
-       ORDER BY embedding <=> $1::vector
+      `SELECT pv."eventRef", pv."userId", (pv.embedding <=> $1::vector) AS distance
+       FROM prompt_vectors pv
+       LEFT JOIN members m ON m.id::text = pv."userId"
+       WHERE pv.embedding IS NOT NULL
+         AND (m."accountId" = $3 OR pv."userId" = $4) ${userFilter}
+       ORDER BY pv.embedding <=> $1::vector
        LIMIT $2`,
-      [vec, k],
+      params,
     );
   }
 

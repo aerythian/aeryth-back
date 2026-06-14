@@ -164,6 +164,7 @@ export class ContentService {
     query: string,
     k = 10,
     userId?: string | null,
+    orgId?: string | null,
   ): Promise<{
     query: string;
     results: {
@@ -182,7 +183,12 @@ export class ContentService {
     }[];
   }> {
     const embedding = await this.embedding.embed(query);
-    const hits = await this.vector.search(embedding, Math.min(Math.max(k, 1), 50), userId ?? null);
+    const hits = await this.vector.search(
+      embedding,
+      Math.min(Math.max(k, 1), 50),
+      userId ?? null,
+      orgId ?? null,
+    );
     if (hits.length === 0) return { query, results: [] };
 
     const refs = hits.map((h) => h.eventRef);

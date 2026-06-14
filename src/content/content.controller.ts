@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
 import { ContentService } from './content.service';
 import { ClassifyDto } from './dto/classify.dto';
 import { SearchDto } from './dto/search.dto';
@@ -39,8 +40,9 @@ export class ContentController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Semantic search over captured prompts (pgvector, DPO/audit access)' })
-  async search(@Body() dto: SearchDto) {
-    return this.content.semanticSearch(dto.query, dto.k ?? 10, dto.userId ?? null);
+  async search(@Body() dto: SearchDto, @Req() req: AuthenticatedRequest) {
+    // Cloisonnement multi-tenant: la recherche est bornée à l'org du JWT.
+    return this.content.semanticSearch(dto.query, dto.k ?? 10, dto.userId ?? null, req.user.orgId ?? null);
   }
 
   /**
