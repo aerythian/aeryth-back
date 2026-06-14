@@ -643,7 +643,7 @@ export class AnalyticsService {
    * Classement des utilisateurs par usage PERSONNEL / SENSIBLE (dashboard Prompts).
    * Personnel = classification perso/ambigu; sensible = riskLevel high/medium (LLM-judge).
    */
-  async promptUsers(): Promise<
+  async promptUsers(orgId: string | null): Promise<
     {
       userId: string;
       totalEvents: number;
@@ -655,7 +655,7 @@ export class AnalyticsService {
       avgSensitivity: number;
     }[]
   > {
-    const rows = await this.repo
+    const qb = this.repo
       .createQueryBuilder('e')
       .select('e.userId', 'userId')
       .addSelect('COUNT(*)', 'total')
@@ -665,7 +665,9 @@ export class AnalyticsService {
       .addSelect("COUNT(*) FILTER (WHERE e.riskLevel IN ('high','medium'))", 'sensitive')
       .addSelect('COUNT(*) FILTER (WHERE e.riskCategories IS NOT NULL)', 'captured')
       .addSelect('COALESCE(AVG(e.sensitivityScore),0)', 'avgSens')
-      .where('e.userId IS NOT NULL')
+      .where('e.userId IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
       .groupBy('e.userId')
       .having(
         "COUNT(*) FILTER (WHERE e.classification IN ('perso','ambigu')) > 0 OR COUNT(*) FILTER (WHERE e.riskLevel IN ('high','medium')) > 0",
@@ -699,13 +701,15 @@ export class AnalyticsService {
    * Fréquence des catégories de données sensibles détectées (LLM-judge → riskCategories jsonb).
    * Dépile le tableau jsonb et compte chaque catégorie (pii, financial, credentials, …).
    */
-  async sensitiveCategories(): Promise<{ category: string; count: number }[]> {
+  async sensitiveCategories(orgId: string | null): Promise<{ category: string; count: number }[]> {
+    if (!orgId) return [];
     const rows = await this.repo.query(
       `SELECT cat AS category, COUNT(*)::int AS count
          FROM usage_events e, jsonb_array_elements_text(e."riskCategories") AS cat
-        WHERE e."riskCategories" IS NOT NULL
+        WHERE e."riskCategories" IS NOT NULL AND e."orgId" = $1
         GROUP BY cat
         ORDER BY count DESC`,
+      [orgId],
     );
     return (rows as { category: string; count: number }[]).map((r) => ({
       category: r.category,

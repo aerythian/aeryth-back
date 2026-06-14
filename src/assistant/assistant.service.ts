@@ -72,7 +72,7 @@ export class AssistantService {
   ): Promise<{ answer: string; contentSearchEnabled: boolean; toolCalls: ToolCallTrace[] }> {
     const contentAllowed = user.role === UserRole.ADMIN || user.role === UserRole.DPO;
 
-    const tools: AiTool[] = [this.sqlTool(), this.usageTool()];
+    const tools: AiTool[] = [this.sqlTool(), this.usageTool(user.orgId ?? null)];
     if (contentAllowed) tools.push(this.semanticTool());
 
     const window = await this.dataWindow();
@@ -126,7 +126,7 @@ export class AssistantService {
    * Recommandations de gouvernance générées par le modèle à partir d'agrégats déterministes
    * (calculés côté backend pour des chiffres exacts). Sortie JSON structurée pour le dashboard.
    */
-  async recommendations(): Promise<{
+  async recommendations(orgId: string | null): Promise<{
     generatedAt: string;
     source: 'ai' | 'rules';
     recommendations: {
@@ -140,12 +140,12 @@ export class AssistantService {
     }[];
   }> {
     const [summary, risk, categories, shadowUsers, promptUsers, models] = await Promise.all([
-      this.analytics.summary(),
-      this.analytics.riskSummary(),
-      this.analytics.sensitiveCategories(),
-      this.analytics.shadowUsers(),
-      this.analytics.promptUsers(),
-      this.analytics.modelsBreakdown(),
+      this.analytics.summary(orgId),
+      this.analytics.riskSummary(orgId),
+      this.analytics.sensitiveCategories(orgId),
+      this.analytics.shadowUsers(orgId),
+      this.analytics.promptUsers(orgId),
+      this.analytics.modelsBreakdown(orgId),
     ]);
 
     const context = JSON.stringify({

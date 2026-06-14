@@ -42,7 +42,9 @@ import { ModelPricing } from './entities/model-pricing.entity';
         // que `synchronize` ne sait pas typer et dropperait à chaque boot).
         entities: [User, Account, Workspace, Member, IngestionKey, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel, ModelPricing],
         synchronize: true,
-        logging: config.get<string>('NODE_ENV') === 'development',
+        // Log seulement erreurs/migrations (pas chaque SELECT/UPDATE — noyait le boot
+        // de centaines de lignes `query:` et ralentissait le démarrage).
+        logging: ['error', 'warn', 'schema'],
         // Robustesse boot Docker: postgres peut mettre quelques secondes à accepter
         // les connexions / résoudre le DNS après "healthy". On retente longtemps.
         retryAttempts: 20,

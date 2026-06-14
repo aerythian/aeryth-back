@@ -46,10 +46,12 @@ export class PricingService implements OnModuleInit {
       .replace(/\/$/, '');
   }
 
-  async onModuleInit(): Promise<void> {
-    await this.loadCache();
-    // Sync best-effort au boot — n'empêche pas le démarrage si OpenRouter est down.
-    this.sync().catch((e) => this.logger.warn(`sync OpenRouter au boot échoué: ${e.message}`));
+  onModuleInit(): void {
+    // Non-bloquant: ne retarde pas le démarrage du serveur HTTP. Le cache se remplit
+    // en arrière-plan; computeCost/Co2 retombent sur les defaults tant qu'il n'est pas prêt.
+    void this.loadCache()
+      .then(() => this.sync())
+      .catch((e) => this.logger.warn(`pricing init au boot échoué: ${e.message}`));
   }
 
   /** Normalise un nom de modèle pour le matching (usage_events.model ⇄ OpenRouter id). */

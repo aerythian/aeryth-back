@@ -33,7 +33,7 @@ export class AssistantController {
 
   @Get('insights/recommendations')
   @ApiOperation({ summary: 'AI-generated governance recommendations from aggregated metrics' })
-  async recommendations() {
-    return this.assistant.recommendations();
+  async recommendations(@Req() req: AuthenticatedRequest) {
+    return this.assistant.recommendations(req.user.orgId ?? null);
   }
 }

@@ -165,8 +165,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-user personal/sensitive prompt leaderboard' })
-  async promptUsers() {
-    return this.analytics.promptUsers();
+  async promptUsers(@Req() req: AuthenticatedRequest) {
+    return this.analytics.promptUsers(req.user.orgId ?? null);
   }
 
   /** Fréquence des catégories de données sensibles — dashboard Prompts. JWT requis. */
@@ -175,8 +175,8 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Sensitive data-category frequency (pii / financial / credentials …)' })
-  async promptCategories() {
-    return this.analytics.sensitiveCategories();
+  async promptCategories(@Req() req: AuthenticatedRequest) {
+    return this.analytics.sensitiveCategories(req.user.orgId ?? null);
   }
 
   /** Détail des modèles utilisés par un utilisateur (drill-down dashboard Users). JWT requis. */
