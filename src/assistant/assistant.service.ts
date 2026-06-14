@@ -100,8 +100,8 @@ export class AssistantService {
       const msg = (err as Error).message;
       this.logger.warn(`chat LLM KO: ${msg}`);
       answer = /429|RESOURCE_EXHAUSTED|quota/i.test(msg)
-        ? '⚠ The AI service is rate-limited — all models are busy. Please try again in a moment.'
-        : '⚠ The AI service is currently unavailable.';
+        ? 'The AI service is rate-limited — all models are busy. Please try again in a moment.'
+        : 'The AI service is currently unavailable.';
     }
 
     this.logger.log(
