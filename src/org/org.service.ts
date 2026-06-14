@@ -72,9 +72,42 @@ export class OrgService {
 
   // --- workspaces -----------------------------------------------------------
 
-  async listWorkspaces(userId: string): Promise<Workspace[]> {
+  async listWorkspaces(
+    userId: string,
+  ): Promise<(Workspace & { keyCount: number; eventCount: number; status: 'waiting' | 'connected' })[]> {
     const accountId = await this.requireAccountId(userId);
-    return this.workspaces.find({ where: { accountId }, order: { createdAt: 'ASC' } });
+    const list = await this.workspaces.find({ where: { accountId }, order: { createdAt: 'ASC' } });
+
+    // Active (non-revoked) ingestion keys per workspace.
+    const keyRows = await this.keys
+      .createQueryBuilder('k')
+      .select('k.workspaceId', 'wsid')
+      .addSelect('COUNT(*)', 'cnt')
+      .where('k.accountId = :accountId', { accountId })
+      .andWhere('k.revokedAt IS NULL')
+      .groupBy('k.workspaceId')
+      .getRawMany<{ wsid: string; cnt: string }>();
+    const keyMap = new Map(keyRows.map((r) => [r.wsid, Number(r.cnt)]));
+
+    // Events attributed to the workspace's members (usage_events.userId = member.id).
+    const evRows: { wsid: string; cnt: string }[] = await this.members.manager.query(
+      `SELECT m."workspaceId" AS wsid, COUNT(e.*) AS cnt
+         FROM members m JOIN usage_events e ON e."userId" = m.id::text
+        WHERE m."accountId" = $1 AND m."workspaceId" IS NOT NULL
+        GROUP BY m."workspaceId"`,
+      [accountId],
+    );
+    const evMap = new Map(evRows.map((r) => [r.wsid, Number(r.cnt)]));
+
+    return list.map((w) => {
+      const eventCount = evMap.get(w.id) ?? 0;
+      return {
+        ...w,
+        keyCount: keyMap.get(w.id) ?? 0,
+        eventCount,
+        status: eventCount > 0 ? 'connected' : 'waiting',
+      };
+    });
   }
 
   async createWorkspace(userId: string, name: string): Promise<Workspace> {

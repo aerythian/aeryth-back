@@ -60,10 +60,17 @@ export class AnalyticsService {
   private scope(
     qb: ReturnType<Repository<UsageEvent>['createQueryBuilder']>,
     orgId: string | null,
+    userIds?: string[] | null,
   ): ReturnType<Repository<UsageEvent>['createQueryBuilder']> {
     // Pas d'org → ne rien renvoyer (jamais de fuite cross-org).
     if (!orgId) return qb.andWhere('1 = 0');
-    return qb.andWhere('e.orgId = :orgId', { orgId });
+    qb.andWhere('e.orgId = :orgId', { orgId });
+    // Filtre équipe optionnel : restreint aux events des membres fournis (dashboard par team).
+    if (userIds != null) {
+      if (userIds.length === 0) return qb.andWhere('1 = 0');
+      qb.andWhere('e.userId IN (:...teamUserIds)', { teamUserIds: userIds });
+    }
+    return qb;
   }
 
   /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (tarifs DB / OpenRouter). */
@@ -238,6 +245,7 @@ export class AnalyticsService {
   async timeseries(
     orgId: string | null,
     days = 30,
+    userIds?: string[] | null,
   ): Promise<{ date: string; eventCount: number; costUsd: number; tokens: number }[]> {
     const qb = this.repo
       .createQueryBuilder('e')
@@ -246,7 +254,7 @@ export class AnalyticsService {
       .addSelect('COALESCE(SUM(e.costUsd),0)', 'cost')
       .addSelect('COALESCE(SUM(e.tokensIn + e.tokensOut),0)', 'tokens')
       .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days });
-    this.scope(qb, orgId);
+    this.scope(qb, orgId, userIds);
     const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .orderBy("date_trunc('day', e.ts)", 'ASC')

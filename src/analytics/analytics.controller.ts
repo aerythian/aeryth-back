@@ -62,9 +62,14 @@ export class AnalyticsController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Daily usage trend (events, cost, tokens) over the last N days' })
-  async timeseries(@Req() req: AuthenticatedRequest, @Query('days') days?: string) {
+  async timeseries(
+    @Req() req: AuthenticatedRequest,
+    @Query('days') days?: string,
+    @Query('userIds') userIds?: string,
+  ) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
-    return this.analytics.timeseries(req.user.orgId ?? null, n);
+    const ids = userIds ? userIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    return this.analytics.timeseries(req.user.orgId ?? null, n, ids);
   }
 
   /** Classement d'usage par utilisateur — dashboard Users. JWT requis. */
