@@ -63,7 +63,8 @@ export class AiService {
    */
   private isSkippable(err: unknown): boolean {
     const e = err as { status?: number | string; code?: number | string; message?: string };
-    if (e?.status === 429 || e?.code === 429 || e?.status === 404 || e?.code === 404) return true;
+    const codes = [429, 404, 503, 500];
+    if (codes.includes(Number(e?.status)) || codes.includes(Number(e?.code))) return true;
     const msg = String(e?.message ?? '').toLowerCase();
     return (
       msg.includes('429') ||
@@ -73,20 +74,12 @@ export class AiService {
       msg.includes('exhausted') ||
       msg.includes('404') ||
       msg.includes('not found') ||
-      msg.includes('not supported')
+      msg.includes('not supported') ||
+      msg.includes('503') ||
+      msg.includes('unavailable') ||
+      msg.includes('overloaded') ||
+      msg.includes('try again')
     );
-  }
-
-  /**
-   * Retire les `thoughtSignature` des parts d'un Content. Ces signatures sont liées au modèle
-   * qui les a produites; les rejouer vers un modèle de fallback différent peut être rejeté.
-   */
-  private stripThoughtSignatures(content: Content): Content {
-    if (!content.parts) return content;
-    return {
-      ...content,
-      parts: content.parts.map(({ thoughtSignature: _drop, ...part }) => part as Part),
-    };
   }
 
   /**
@@ -96,20 +89,29 @@ export class AiService {
    * épuisée → 503.
    */
   private async generate(params: GenParamsNoModel): Promise<GenerateContentResponse> {
-    let lastErr: unknown;
-    for (const model of this.models) {
-      try {
-        return await this.client.models.generateContent({ ...params, model });
-      } catch (err) {
-        lastErr = err;
-        if (this.isSkippable(err)) {
-          this.logger.warn(`modèle ${model} rate-limité, fallback au suivant`);
-          continue;
+    // Free-tier limits are bursty: a query can momentarily 429/503 every model in the chain.
+    // So after exhausting the chain, wait (backoff) and retry the whole chain a few times —
+    // per-minute buckets refill, so transient spikes self-heal instead of failing the request.
+    const BACKOFF_MS = [600, 1800, 4000];
+    for (let attempt = 0; attempt <= BACKOFF_MS.length; attempt++) {
+      for (const model of this.models) {
+        try {
+          return await this.client.models.generateContent({ ...params, model });
+        } catch (err) {
+          if (this.isSkippable(err)) {
+            this.logger.warn(`modèle ${model} indispo (429/503), fallback au suivant`);
+            continue;
+          }
+          throw err; // non-transient (e.g. bad request) → surface immediately
         }
-        throw err;
+      }
+      if (attempt < BACKOFF_MS.length) {
+        const wait = BACKOFF_MS[attempt];
+        this.logger.warn(`chaîne épuisée — retry dans ${wait}ms (tentative ${attempt + 2}/${BACKOFF_MS.length + 1})`);
+        await new Promise((r) => setTimeout(r, wait));
       }
     }
-    this.logger.error('tous les modèles rate-limités (chaîne épuisée)');
+    this.logger.error('tous les modèles indisponibles après retries');
     throw new ServiceUnavailableException(
       'All AI models are rate-limited — please try again later',
     );
@@ -244,12 +246,12 @@ ${text.slice(0, 4000)}
         return { answer: response.text ?? '', toolCalls };
       }
 
-      // Rejoue le tour du modèle (la demande d'appel) avant d'y répondre. Tout l'historique
-      // (`contents`) est renvoyé à chaque round → un fallback de modèle ne perd JAMAIS le
-      // contexte. On retire toutefois les `thoughtSignature` (propres au modèle qui a "pensé"):
-      // les rejouer vers un AUTRE modèle de fallback peut être rejeté.
+      // Rejoue le tour du modèle (la demande d'appel) avant d'y répondre, AVEC ses
+      // `thoughtSignature`: Gemini 2.5 EXIGE que les parts functionCall soient renvoyées
+      // telles quelles (signature incluse), sinon le tour suivant est rejeté
+      // (400 INVALID_ARGUMENT "missing a thought_signature") → tool use cassé.
       const modelContent = response.candidates?.[0]?.content;
-      if (modelContent) contents.push(this.stripThoughtSignatures(modelContent));
+      if (modelContent) contents.push(modelContent);
 
       const responseParts: Part[] = [];
       for (const call of calls) {
