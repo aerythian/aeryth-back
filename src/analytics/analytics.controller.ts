@@ -2,6 +2,9 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } f
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles, isPrivileged } from '../auth/roles.decorator';
+import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
 import { AnalyticsService } from './analytics.service';
 import { ModeService } from './mode.service';
@@ -36,7 +39,8 @@ export class AnalyticsController {
 
   /** Bascule du mode — dashboard (DPO/admin). JWT requis. */
   @Post('mode')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Set processing mode (full requires legalBasis+dpiaRef+cseInformed)' })
@@ -52,7 +56,7 @@ export class AnalyticsController {
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Dashboard summary (cost, tokens, model mix, shadow AI). Optional team filter via userIds.' })
   async summary(@Req() req: AuthenticatedRequest, @Query('userIds') userIds?: string) {
-    const ids = userIds ? userIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    const ids = await this.scopedIds(req, userIds);
     return this.analytics.summary(req.user.orgId ?? null, ids);
   }
 
@@ -68,13 +72,36 @@ export class AnalyticsController {
     @Query('userIds') userIds?: string,
   ) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
-    const ids = userIds ? userIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    const ids = await this.scopedIds(req, userIds);
     return this.analytics.timeseries(req.user.orgId ?? null, n, ids);
+  }
+
+  /**
+   * Privileged callers (admin/DPO) may filter by any userIds (team filter).
+   * Everyone else is pinned server-side to their own attribution ids — the
+   * client-supplied filter is ignored, so a `user` only ever sees their own data.
+   */
+  private async scopedIds(
+    req: AuthenticatedRequest,
+    userIds?: string,
+  ): Promise<string[] | null> {
+    if (isPrivileged(req.user.role)) {
+      return userIds ? userIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+    }
+    return this.analytics.resolveSelfIds(req.user.orgId ?? null, req.user.email ?? null);
+  }
+
+  /** Per-user drill-down target: own id for non-privileged callers (else a no-match sentinel). */
+  private async scopedUserId(req: AuthenticatedRequest, requested: string): Promise<string> {
+    if (isPrivileged(req.user.role)) return requested;
+    const mine = await this.analytics.resolveSelfIds(req.user.orgId ?? null, req.user.email ?? null);
+    return mine[0] ?? '__none__';
   }
 
   /** Classement d'usage par utilisateur — dashboard Users. JWT requis. */
   @Get('users')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-user usage breakdown (events, cost, tokens, CO2, models, shadow)' })
@@ -84,7 +111,8 @@ export class AnalyticsController {
 
   /** Répartition approved/shadow/unknown — donut Users. JWT requis. */
   @Get('tool-status')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Tool-status split (approved / shadow / unknown)' })
@@ -94,7 +122,8 @@ export class AnalyticsController {
 
   /** Classement d'usage par modèle — dashboard Models. JWT requis. */
   @Get('models')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model usage (requests, users, cost, tokens, CO2, latency, shadow)' })
@@ -104,7 +133,8 @@ export class AnalyticsController {
 
   /** Tendance d'usage par modèle et par jour — multi-lignes Models. JWT requis. */
   @Get('models/timeseries')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model daily usage trend over the last N days' })
@@ -115,7 +145,8 @@ export class AnalyticsController {
 
   /** Récapitulatif risque (shadow AI, classification). JWT requis. */
   @Get('risk/summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Risk summary (shadow AI counts, cost, users, hosts, classification)' })
@@ -125,7 +156,8 @@ export class AnalyticsController {
 
   /** Destinations shadow (hôtes non approuvés). JWT requis. */
   @Get('risk/shadow-hosts')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Unapproved (shadow) destination hosts' })
@@ -135,7 +167,8 @@ export class AnalyticsController {
 
   /** Utilisateurs avec usage shadow. JWT requis. */
   @Get('risk/shadow-users')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Users with shadow-AI usage (offenders)' })
@@ -145,7 +178,8 @@ export class AnalyticsController {
 
   /** Accès approuvé vs shadow par fournisseur (off-channel). JWT requis. */
   @Get('risk/by-provider')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Approved vs shadow access per provider (off-channel usage)' })
@@ -155,7 +189,8 @@ export class AnalyticsController {
 
   /** Tendance du risque par jour. JWT requis. */
   @Get('risk/timeseries')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Daily approved/shadow/unknown counts over the last N days' })
@@ -166,7 +201,8 @@ export class AnalyticsController {
 
   /** Classement utilisateurs par usage personnel/sensible — dashboard Prompts. JWT requis. */
   @Get('prompt-users')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-user personal/sensitive prompt leaderboard' })
@@ -176,7 +212,8 @@ export class AnalyticsController {
 
   /** Fréquence des catégories de données sensibles — dashboard Prompts. JWT requis. */
   @Get('prompt-categories')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Sensitive data-category frequency (pii / financial / credentials …)' })
@@ -191,7 +228,7 @@ export class AnalyticsController {
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model usage for a single user (count, cost, tokens)' })
   async userModels(@Req() req: AuthenticatedRequest, @Param('userId') userId: string) {
-    return this.analytics.userModels(req.user.orgId ?? null, userId);
+    return this.analytics.userModels(req.user.orgId ?? null, await this.scopedUserId(req, userId));
   }
 
   /** Destinations shadow utilisées par un utilisateur (drill-down Risk). JWT requis. */
@@ -201,6 +238,6 @@ export class AnalyticsController {
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-host shadow usage for a single user (count, tokens exposed, cost)' })
   async userShadowHosts(@Req() req: AuthenticatedRequest, @Param('userId') userId: string) {
-    return this.analytics.userShadowHosts(req.user.orgId ?? null, userId);
+    return this.analytics.userShadowHosts(req.user.orgId ?? null, await this.scopedUserId(req, userId));
   }
 }

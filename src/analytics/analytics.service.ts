@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
@@ -41,6 +41,17 @@ export class AnalyticsService {
     private readonly keys: KeysService,
     private readonly pricing: PricingService,
   ) {}
+
+  /**
+   * Attribution ids (member ids) belonging to a caller, resolved by their email
+   * within their org. Used to confine non-privileged users to their own data —
+   * derived server-side from the JWT, never trusted from the client.
+   */
+  async resolveSelfIds(orgId: string | null, email: string | null): Promise<string[]> {
+    if (!orgId || !email) return [];
+    const mine = await this.members.find({ where: { accountId: orgId, email: ILike(email) } });
+    return mine.map((m) => m.id);
+  }
 
   /**
    * Résout l'org (account) propriétaire d'un event depuis le userId résolu par le proxy.

@@ -2,6 +2,9 @@ import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query,
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RolesGuard } from '../auth/roles.guard';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
 import { ContentService } from './content.service';
 import { ClassifyDto } from './dto/classify.dto';
@@ -36,7 +39,8 @@ export class ContentController {
    */
   @Post('search')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Semantic search over captured prompts (pgvector, DPO/audit access)' })
@@ -49,7 +53,8 @@ export class ContentController {
    * Liste des derniers prompts DÉCHIFFRÉS (accès DPO/audit — sensible). JWT requis.
    */
   @Get('raw')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'List decrypted raw prompts (DPO/audit access)' })
@@ -59,7 +64,8 @@ export class ContentController {
 
   /** Un prompt déchiffré par eventRef (accès DPO/audit). JWT requis. */
   @Get('raw/:eventRef')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Read one decrypted raw prompt by eventRef (DPO/audit access)' })

@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RegisterDto {
@@ -22,17 +22,6 @@ export class RegisterDto {
   @IsString()
   @MaxLength(50)
   lastName?: string;
-
-  @ApiProperty({ example: 'EMP-00421', required: false, description: 'Stable employee identifier' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  employeeId?: string;
-
-  @ApiProperty({ example: '6f1c…uuid', required: false })
-  @IsOptional()
-  @IsUUID()
-  orgId?: string;
 
   @ApiProperty({ example: 'Engineering', required: false })
   @IsOptional()
