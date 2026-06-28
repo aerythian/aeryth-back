@@ -1,10 +1,10 @@
-import { Controller, Post, Get, Body, Res, Req, HttpCode, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Body, Res, Req, HttpCode } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
-import { JwtAuthGuard } from './jwt-auth.guard';
+import { Public } from './public.decorator';
 import type { AuthenticatedRequest } from './authenticated-request.interface';
 
 const COOKIE_OPTIONS = {
@@ -20,6 +20,7 @@ export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('register')
+  @Public()
   @HttpCode(201)
   @ApiOperation({ summary: 'Register a new user' })
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
@@ -29,6 +30,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @Public()
   @HttpCode(200)
   @ApiOperation({ summary: 'Login and receive JWT cookie' })
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
@@ -39,7 +41,6 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Logout and clear cookie' })
@@ -49,7 +50,6 @@ export class AuthController {
   }
 
   @Get('me')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Get current authenticated user' })

@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { RolesGuard } from './auth/roles.guard';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { AiModule } from './ai/ai.module';
@@ -61,6 +64,13 @@ import { ModelPricing } from './entities/model-pricing.entity';
     CatalogModule,
     DevicesModule,
     OrgModule,
+  ],
+  // Global default-deny: every route is authenticated (JwtAuthGuard) unless
+  // @Public(), then role-checked (RolesGuard) where @Roles(...) is present.
+  // Order matters: auth runs before the role check.
+  providers: [
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
   ],
 })
 export class AppModule {}

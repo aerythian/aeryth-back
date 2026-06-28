@@ -1,7 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
@@ -17,7 +15,6 @@ import { CreateKeyDto, CreateWorkspaceDto, InviteMemberDto, MoveMemberDto, SetPl
 @ApiTags('org')
 @ApiBearerAuth()
 @ApiCookieAuth('auth-token')
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN, UserRole.DPO)
 @Controller()
 export class OrgController {

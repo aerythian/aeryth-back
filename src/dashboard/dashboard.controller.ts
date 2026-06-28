@@ -1,17 +1,15 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DashboardService } from './dashboard.service';
 
 /**
  * API de présentation pour le dashboard frontend (lecture seule, shapes frontend/lib/types.ts).
- * Distincte d'AnalyticsController (ingestion proxy + gouvernance). JWT requis.
+ * Distincte d'AnalyticsController (ingestion proxy + gouvernance). Authentifié (JwtAuthGuard global).
  */
 @ApiTags('dashboard')
 @ApiBearerAuth()
 @ApiCookieAuth('auth-token')
 @Controller('dashboard')
-@UseGuards(JwtAuthGuard)
 export class DashboardController {
   constructor(private readonly dashboard: DashboardService) {}
 

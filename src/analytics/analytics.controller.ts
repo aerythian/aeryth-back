@@ -1,8 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RolesGuard } from '../auth/roles.guard';
+import { Public } from '../auth/public.decorator';
 import { Roles, isPrivileged } from '../auth/roles.decorator';
 import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
@@ -22,6 +21,7 @@ export class AnalyticsController {
   /** Ingestion proxy -> backend. Token partagé (pas JWT). */
   @Post('events')
   @HttpCode(202)
+  @Public()
   @UseGuards(IngestTokenGuard)
   @ApiOperation({ summary: 'Ingest a usage event (proxy → backend, metadata only)' })
   async ingest(@Body() dto: IngestEventDto): Promise<{ ok: true }> {
@@ -31,6 +31,7 @@ export class AnalyticsController {
 
   /** Mode effectif — poll par le proxy (kill switch FR13). Token partagé. */
   @Get('mode')
+  @Public()
   @UseGuards(IngestTokenGuard)
   @ApiOperation({ summary: 'Get effective processing mode (proxy polls this)' })
   async getMode(@Query('scope') scope?: string): Promise<{ mode: string }> {
@@ -39,7 +40,6 @@ export class AnalyticsController {
 
   /** Bascule du mode — dashboard (DPO/admin). JWT requis. */
   @Post('mode')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -51,7 +51,6 @@ export class AnalyticsController {
 
   /** Récapitulatif dashboard. JWT requis. */
   @Get('summary')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Dashboard summary (cost, tokens, model mix, shadow AI). Optional team filter via userIds.' })
@@ -62,7 +61,6 @@ export class AnalyticsController {
 
   /** Tendance d'usage par jour — graphe dashboard. JWT requis. */
   @Get('timeseries')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Daily usage trend (events, cost, tokens) over the last N days' })
@@ -100,7 +98,6 @@ export class AnalyticsController {
 
   /** Classement d'usage par utilisateur — dashboard Users. JWT requis. */
   @Get('users')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -111,7 +108,6 @@ export class AnalyticsController {
 
   /** Répartition approved/shadow/unknown — donut Users. JWT requis. */
   @Get('tool-status')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -122,7 +118,6 @@ export class AnalyticsController {
 
   /** Classement d'usage par modèle — dashboard Models. JWT requis. */
   @Get('models')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -133,7 +128,6 @@ export class AnalyticsController {
 
   /** Tendance d'usage par modèle et par jour — multi-lignes Models. JWT requis. */
   @Get('models/timeseries')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -145,7 +139,6 @@ export class AnalyticsController {
 
   /** Récapitulatif risque (shadow AI, classification). JWT requis. */
   @Get('risk/summary')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -156,7 +149,6 @@ export class AnalyticsController {
 
   /** Destinations shadow (hôtes non approuvés). JWT requis. */
   @Get('risk/shadow-hosts')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -167,7 +159,6 @@ export class AnalyticsController {
 
   /** Utilisateurs avec usage shadow. JWT requis. */
   @Get('risk/shadow-users')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -178,7 +169,6 @@ export class AnalyticsController {
 
   /** Accès approuvé vs shadow par fournisseur (off-channel). JWT requis. */
   @Get('risk/by-provider')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -189,7 +179,6 @@ export class AnalyticsController {
 
   /** Tendance du risque par jour. JWT requis. */
   @Get('risk/timeseries')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -201,7 +190,6 @@ export class AnalyticsController {
 
   /** Classement utilisateurs par usage personnel/sensible — dashboard Prompts. JWT requis. */
   @Get('prompt-users')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -212,7 +200,6 @@ export class AnalyticsController {
 
   /** Fréquence des catégories de données sensibles — dashboard Prompts. JWT requis. */
   @Get('prompt-categories')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -223,7 +210,6 @@ export class AnalyticsController {
 
   /** Détail des modèles utilisés par un utilisateur (drill-down dashboard Users). JWT requis. */
   @Get('users/:userId/models')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-model usage for a single user (count, cost, tokens)' })
@@ -233,7 +219,6 @@ export class AnalyticsController {
 
   /** Destinations shadow utilisées par un utilisateur (drill-down Risk). JWT requis. */
   @Get('users/:userId/shadow-hosts')
-  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Per-host shadow usage for a single user (count, tokens exposed, cost)' })

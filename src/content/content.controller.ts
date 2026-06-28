@@ -1,8 +1,7 @@
 import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RolesGuard } from '../auth/roles.guard';
+import { Public } from '../auth/public.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
@@ -21,6 +20,7 @@ export class ContentController {
    */
   @Post('classify')
   @HttpCode(202)
+  @Public()
   @UseGuards(IngestTokenGuard)
   @ApiOperation({ summary: 'Classify prompt content (full mode): embedding→pgvector, raw→encrypted Postgres' })
   async classify(@Body() dto: ClassifyDto): Promise<{
@@ -39,7 +39,6 @@ export class ContentController {
    */
   @Post('search')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -53,7 +52,6 @@ export class ContentController {
    * Liste des derniers prompts DÉCHIFFRÉS (accès DPO/audit — sensible). JWT requis.
    */
   @Get('raw')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
@@ -64,7 +62,6 @@ export class ContentController {
 
   /** Un prompt déchiffré par eventRef (accès DPO/audit). JWT requis. */
   @Get('raw/:eventRef')
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')

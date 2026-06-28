@@ -6,13 +6,11 @@ import {
   Body,
   Param,
   Req,
-  UseGuards,
   Res,
   HttpCode,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
 import { AiService } from './ai.service';
 import { UsersService } from '../users/users.service';
@@ -25,7 +23,6 @@ import { AddKeyDto } from './dto/add-key.dto';
 @ApiBearerAuth()
 @ApiCookieAuth('auth-token')
 @Controller('ai')
-@UseGuards(JwtAuthGuard)
 export class AiController {
   constructor(
     private readonly aiService: AiService,

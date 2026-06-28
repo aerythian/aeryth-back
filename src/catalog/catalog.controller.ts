@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { PrivilegedGuard } from '../common/privileged.guard';
+import { Public } from '../auth/public.decorator';
+import { Roles } from '../auth/roles.decorator';
+import { UserRole } from '../entities/user.entity';
 import { CatalogService } from './catalog.service';
 import { PricingService } from './pricing.service';
 import { CreateProviderDto, UpdateProviderDto } from './dto/provider.dto';
@@ -19,6 +20,7 @@ export class CatalogController {
 
   /** Poll proxy → catalogue effectif (token partagé, comme /analytics/mode). */
   @Get()
+  @Public()
   @UseGuards(IngestTokenGuard)
   @ApiOperation({ summary: 'Effective catalog for the proxy (providers + models)' })
   getCatalog() {
@@ -27,7 +29,7 @@ export class CatalogController {
 
   // --- gestion (admin/DPO) ---
   @Get('providers')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'List providers' })
@@ -36,7 +38,7 @@ export class CatalogController {
   }
 
   @Post('providers')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Add a provider' })
@@ -45,7 +47,7 @@ export class CatalogController {
   }
 
   @Patch('providers/:id')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Update / check-uncheck a provider (approved)' })
@@ -54,7 +56,7 @@ export class CatalogController {
   }
 
   @Delete('providers/:id')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Remove a provider' })
@@ -63,7 +65,7 @@ export class CatalogController {
   }
 
   @Get('models')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'List models' })
@@ -72,7 +74,7 @@ export class CatalogController {
   }
 
   @Post('models')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Add a model entry' })
@@ -81,7 +83,7 @@ export class CatalogController {
   }
 
   @Patch('models/:id')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Update / check-uncheck a model (approved)' })
@@ -90,7 +92,7 @@ export class CatalogController {
   }
 
   @Delete('models/:id')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Remove a model entry' })
@@ -100,7 +102,7 @@ export class CatalogController {
 
   // --- tarifs token + CO2 ---
   @Get('pricing')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'List per-model pricing (USD/token) + CO2 factor' })
@@ -109,7 +111,7 @@ export class CatalogController {
   }
 
   @Post('pricing/sync')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Resync token prices from OpenRouter /models' })
@@ -118,7 +120,7 @@ export class CatalogController {
   }
 
   @Patch('pricing/:model')
-  @UseGuards(JwtAuthGuard, PrivilegedGuard)
+  @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Override price/CO2 for a model (marks it manual)' })

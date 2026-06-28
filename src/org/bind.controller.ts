@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { IsString } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { Public } from '../auth/public.decorator';
 import { OrgService } from './org.service';
 
 class BindKeyDto {
@@ -22,6 +23,7 @@ export class BindController {
   constructor(private readonly org: OrgService) {}
 
   @Post('bind')
+  @Public()
   @ApiOperation({ summary: 'Bind the caller machine IP to an ingestion key (proxy-env setup)' })
   async bind(@Body() dto: BindKeyDto, @Ip() ip: string, @Req() req: Request) {
     // Derrière le proxy/docker, l'IP réelle peut être dans X-Forwarded-For.
