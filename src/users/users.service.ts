@@ -54,10 +54,16 @@ export class UsersService {
         'department',
         'position',
         'role',
+        'tokenVersion',
         'createdAt',
         'updatedAt',
       ],
     }) as Promise<(User & { password: string }) | null>;
+  }
+
+  /** Invalidate all of a user's existing JWTs (logout-all / forced revoke). */
+  async bumpTokenVersion(userId: string): Promise<void> {
+    await this.usersRepository.increment({ id: userId }, 'tokenVersion', 1);
   }
 
   async validatePassword(plain: string, hashed: string): Promise<boolean> {

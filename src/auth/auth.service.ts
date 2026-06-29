@@ -34,7 +34,16 @@ export class AuthService {
     return this.usersService.findById(userId);
   }
 
-  /** Identité signée dans le JWT (non falsifiable) — sert au provisioning self-service. */
+  /** Revoke every active session for the user (bump tokenVersion). Called on logout. */
+  async logout(userId: string): Promise<void> {
+    await this.usersService.bumpTokenVersion(userId);
+  }
+
+  /**
+   * Identité signée dans le JWT (non falsifiable). Seuls `userId` et
+   * `tokenVersion` font autorité — le reste (role, orgId) est re-résolu depuis
+   * la DB à chaque requête (cf. JwtStrategy) pour éviter les claims périmés.
+   */
   private generateToken(user: User): string {
     return this.jwtService.sign({
       userId: user.id,
@@ -42,6 +51,7 @@ export class AuthService {
       email: user.email,
       role: user.role,
       orgId: user.orgId ?? null,
+      tokenVersion: user.tokenVersion ?? 0,
     });
   }
 }
