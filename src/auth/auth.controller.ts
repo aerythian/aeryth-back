@@ -2,6 +2,7 @@ import { Controller, Post, Get, Body, Res, Req, HttpCode, UseGuards } from '@nes
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { randomBytes } from 'crypto';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -14,6 +15,16 @@ const COOKIE_OPTIONS = {
   sameSite: 'lax' as const,
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
+
+const CSRF_COOKIE_OPTIONS = {
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax' as const,
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
+
+function setCsrfCookie(res: Response): void {
+  res.cookie('csrf-token', randomBytes(32).toString('base64url'), CSRF_COOKIE_OPTIONS);
+}
 
 @ApiTags('auth')
 @Controller('auth')
@@ -29,7 +40,8 @@ export class AuthController {
   async register(@Body() dto: RegisterDto, @Res({ passthrough: true }) res: Response) {
     const { user, token } = await this.authService.register(dto);
     res.cookie('auth-token', token, COOKIE_OPTIONS);
-    return { message: 'Registration successful', user, token };
+    setCsrfCookie(res);
+    return { message: 'Registration successful', user };
   }
 
   @Post('login')
@@ -40,7 +52,16 @@ export class AuthController {
   async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
     const { user, token } = await this.authService.login(dto);
     res.cookie('auth-token', token, COOKIE_OPTIONS);
-    return { message: 'Login successful', user, token };
+    setCsrfCookie(res);
+    return { message: 'Login successful', user };
+  }
+
+  @Get('csrf')
+  @Public()
+  @ApiOperation({ summary: 'Issue a CSRF cookie for cookie-authenticated browser requests' })
+  csrf(@Res({ passthrough: true }) res: Response) {
+    setCsrfCookie(res);
+    return { ok: true };
   }
 
   @Post('logout')
@@ -52,6 +73,7 @@ export class AuthController {
     // Bump tokenVersion → invalidates every JWT for this user (all devices).
     await this.authService.logout(req.user.userId);
     res.clearCookie('auth-token');
+    res.clearCookie('csrf-token');
     return { message: 'Logout successful' };
   }
 
