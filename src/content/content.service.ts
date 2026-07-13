@@ -4,6 +4,8 @@ import { In, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { UsageEvent } from '../entities/usage-event.entity';
+import { Member } from '../entities/member.entity';
+import { ApiKey } from '../entities/api-key.entity';
 import { ClassifyDto } from './dto/classify.dto';
 import { encrypt, decrypt } from '../common/crypto.util';
 import { ModeService } from '../analytics/mode.service';
@@ -137,15 +139,26 @@ export class ContentService {
    * Lecture DÉCHIFFRÉE d'un prompt (accès DPO/audit — sensible).
    * Renvoie le texte en clair. À tracer en prod (qui a lu quoi).
    */
-  async readRaw(eventRef: string): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
-    const row = await this.rawRepo.findOne({ where: { eventRef } });
+  async readRaw(
+    orgId: string | null,
+    eventRef: string,
+  ): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
+    const row = await this.rawScope(orgId)
+      .andWhere('r."eventRef" = :eventRef', { eventRef })
+      .getOne();
     if (!row) return null;
     return { eventRef: row.eventRef, userId: row.userId, prompt: decrypt(row.ciphertext) };
   }
 
   /** Liste des derniers prompts déchiffrés (accès DPO/audit). */
-  async listRaw(limit = 20): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
-    const rows = await this.rawRepo.find({ order: { createdAt: 'DESC' }, take: limit });
+  async listRaw(
+    orgId: string | null,
+    limit = 20,
+  ): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
+    const rows = await this.rawScope(orgId)
+      .orderBy('r.createdAt', 'DESC')
+      .take(Math.min(Math.max(limit, 1), 100))
+      .getMany();
     return rows.map((r) => ({
       eventRef: r.eventRef,
       userId: r.userId,
@@ -153,6 +166,25 @@ export class ContentService {
       prompt: decrypt(r.ciphertext),
       createdAt: r.createdAt,
     }));
+  }
+
+  /**
+   * Scopes raw prompts before their ciphertext is ever read/decrypted. RawPrompt predates
+   * orgId, so ownership is resolved from the linked API key, member attribution, or the
+   * canonical non-nominative machine identity (`member:<accountId>`). Unknown ownership
+   * is intentionally excluded.
+   */
+  private rawScope(orgId: string | null) {
+    const qb = this.rawRepo
+      .createQueryBuilder('r')
+      .leftJoin(Member, 'm', 'm.id::text = r."userId"')
+      .leftJoin(ApiKey, 'k', 'k.id = r."apiKeyId"');
+
+    if (!orgId) return qb.where('1 = 0');
+    return qb.where(
+      '(m."accountId" = :orgId OR k."orgId" = :orgId OR r."userId" = :machineId)',
+      { orgId, machineId: `member:${orgId}` },
+    );
   }
 
   /**

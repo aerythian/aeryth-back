@@ -56,8 +56,8 @@ export class ContentController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'List decrypted raw prompts (DPO/audit access)' })
-  async listRaw(@Query('limit') limit?: string) {
-    return this.content.listRaw(limit ? Number(limit) : 20);
+  async listRaw(@Req() req: AuthenticatedRequest, @Query('limit') limit?: string) {
+    return this.content.listRaw(req.user.orgId, limit ? Number(limit) : 20);
   }
 
   /** Un prompt déchiffré par eventRef (accès DPO/audit). JWT requis. */
@@ -66,8 +66,8 @@ export class ContentController {
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
   @ApiOperation({ summary: 'Read one decrypted raw prompt by eventRef (DPO/audit access)' })
-  async readRaw(@Param('eventRef') eventRef: string) {
-    const row = await this.content.readRaw(eventRef);
+  async readRaw(@Req() req: AuthenticatedRequest, @Param('eventRef') eventRef: string) {
+    const row = await this.content.readRaw(req.user.orgId, eventRef);
     if (!row) throw new NotFoundException('prompt non trouvé');
     return row;
   }
