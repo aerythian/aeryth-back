@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { User } from '../entities/user.entity';
 
@@ -65,17 +65,18 @@ export class DashboardService {
   ) {}
 
   /** KPI cards. */
-  async stats(days = 30): Promise<DashboardStats> {
+  async stats(days = 30, orgId: string | null, userIds: string[] | null): Promise<DashboardStats> {
     const since = this.sinceDate(days);
-    const row = await this.events
+    const qb = this.events
       .createQueryBuilder('e')
       .select('COUNT(*)', 'prompts')
       .addSelect('COUNT(DISTINCT e."userId")', 'users')
       .addSelect('COUNT(DISTINCT e.model)', 'models')
       .addSelect(`COUNT(DISTINCT ${SESSION_KEY})`, 'conversations')
       .addSelect(`COUNT(*) FILTER (WHERE e.classification = 'perso')`, 'sensitive')
-      .where('e.ts >= :since', { since })
-      .getRawOne<{ prompts: string; users: string; models: string; conversations: string; sensitive: string }>();
+      .where('e.ts >= :since', { since });
+    this.scope(qb, orgId, userIds);
+    const row = await qb.getRawOne<{ prompts: string; users: string; models: string; conversations: string; sensitive: string }>();
 
     const totalPrompts = Number(row?.prompts ?? 0);
     const sensitivePrompts = Number(row?.sensitive ?? 0);
@@ -90,16 +91,18 @@ export class DashboardService {
   }
 
   /** Série journalière (UsageChart). Gaps comblés à 0 pour une courbe continue. */
-  async usage(days = 30): Promise<UsageMetric[]> {
+  async usage(days = 30, orgId: string | null, userIds: string[] | null): Promise<UsageMetric[]> {
     const since = this.sinceDate(days);
-    const rows = await this.events
+    const qb = this.events
       .createQueryBuilder('e')
       .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect('COUNT(*)', 'prompts')
       .addSelect('COUNT(DISTINCT e."userId")', 'users')
       .addSelect(`COUNT(DISTINCT ${SESSION_KEY})`, 'conversations')
       .addSelect(`COALESCE(SUM(${TOKENS}),0)`, 'tokens')
-      .where('e.ts >= :since', { since })
+      .where('e.ts >= :since', { since });
+    this.scope(qb, orgId, userIds);
+    const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .getRawMany<{ date: string; prompts: string; users: string; conversations: string; tokens: string }>();
 
@@ -117,16 +120,18 @@ export class DashboardService {
   }
 
   /** Répartition par modèle (ModelDistribution) + sparkline trend par jour. */
-  async models(days = 30): Promise<ModelUsage[]> {
+  async models(days = 30, orgId: string | null, userIds: string[] | null): Promise<ModelUsage[]> {
     const since = this.sinceDate(days);
-    const totals = await this.events
+    const totalsQb = this.events
       .createQueryBuilder('e')
       .select('e.model', 'model')
       .addSelect('e.provider', 'provider')
       .addSelect('COUNT(*)', 'requests')
       .addSelect('COUNT(DISTINCT e."userId")', 'users')
       .where('e.ts >= :since', { since })
-      .andWhere('e.model IS NOT NULL')
+      .andWhere('e.model IS NOT NULL');
+    this.scope(totalsQb, orgId, userIds);
+    const totals = await totalsQb
       .groupBy('e.model')
       .addGroupBy('e.provider')
       .orderBy('requests', 'DESC')
@@ -135,13 +140,15 @@ export class DashboardService {
     const grandTotal = totals.reduce((s, r) => s + Number(r.requests), 0) || 1;
 
     // Trend journalier par modèle (une requête, regroupée en mémoire).
-    const trendRows = await this.events
+    const trendsQb = this.events
       .createQueryBuilder('e')
       .select('e.model', 'model')
       .addSelect("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect('COUNT(*)', 'count')
       .where('e.ts >= :since', { since })
-      .andWhere('e.model IS NOT NULL')
+      .andWhere('e.model IS NOT NULL');
+    this.scope(trendsQb, orgId, userIds);
+    const trendRows = await trendsQb
       .groupBy('e.model')
       .addGroupBy("date_trunc('day', e.ts)")
       .getRawMany<{ model: string; date: string; count: string }>();
@@ -167,9 +174,9 @@ export class DashboardService {
   }
 
   /** Top utilisateurs (TopUsersTable), enrichis depuis la table users si l'id correspond. */
-  async topUsers(days = 30, limit = 10): Promise<DashboardUser[]> {
+  async topUsers(days = 30, limit = 10, orgId: string | null, userIds: string[] | null): Promise<DashboardUser[]> {
     const since = this.sinceDate(days);
-    const rows = await this.events
+    const eventsQb = this.events
       .createQueryBuilder('e')
       .select('e."userId"', 'userId')
       .addSelect('COUNT(*)', 'prompts')
@@ -178,7 +185,9 @@ export class DashboardService {
       .addSelect('MAX(e.ts)', 'lastActivity')
       .addSelect(`COUNT(*) FILTER (WHERE e.classification = 'perso')`, 'sensitive')
       .where('e.ts >= :since', { since })
-      .andWhere('e."userId" IS NOT NULL')
+      .andWhere('e."userId" IS NOT NULL');
+    this.scope(eventsQb, orgId, userIds);
+    const rows = await eventsQb
       .groupBy('e."userId"')
       .orderBy('prompts', 'DESC')
       .limit(Math.min(Math.max(limit, 1), 100))
@@ -198,8 +207,12 @@ export class DashboardService {
     const uuidIds = ids.filter((x) => uuidRe.test(x));
     let userRows: User[] = [];
     if (ids.length) {
-      const qb = this.users.createQueryBuilder('u').where('u.email IN (:...ids)', { ids });
-      if (uuidIds.length) qb.orWhere('u.id IN (:...uuidIds)', { uuidIds });
+      const qb = this.users.createQueryBuilder('u').where('u.orgId = :orgId', { orgId });
+      if (uuidIds.length) {
+        qb.andWhere('(u.email IN (:...ids) OR u.id IN (:...uuidIds))', { ids, uuidIds });
+      } else {
+        qb.andWhere('u.email IN (:...ids)', { ids });
+      }
       userRows = await qb.getMany();
     }
     const lookup = new Map<string, User>();
@@ -232,6 +245,19 @@ export class DashboardService {
   }
 
   // --- helpers ---
+
+  /** Every dashboard query is tenant-scoped; no org is a fail-closed empty result. */
+  private scope(qb: SelectQueryBuilder<UsageEvent>, orgId: string | null, userIds: string[] | null): void {
+    if (!orgId) {
+      qb.andWhere('1 = 0');
+      return;
+    }
+    qb.andWhere('e.orgId = :orgId', { orgId });
+    if (userIds !== null) {
+      if (userIds.length === 0) qb.andWhere('1 = 0');
+      else qb.andWhere('e."userId" IN (:...userIds)', { userIds });
+    }
+  }
 
   private sinceDate(days: number): Date {
     const d = Math.min(Math.max(days, 1), 365);
