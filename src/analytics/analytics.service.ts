@@ -86,6 +86,10 @@ export class AnalyticsService {
 
   /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (tarifs DB / OpenRouter). */
   async ingest(dto: IngestEventDto): Promise<UsageEvent> {
+    if (dto.eventRef) {
+      const existing = await this.repo.findOne({ where: { eventRef: dto.eventRef } });
+      if (existing) return existing;
+    }
     const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
     const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
@@ -98,6 +102,7 @@ export class AnalyticsService {
     const orgId = owner?.orgId ?? (await this.resolveOrgId(resolvedUserId));
 
     const event = this.repo.create({
+      eventRef: dto.eventRef ?? null,
       orgId,
       userId: resolvedUserId,
       apiKeyId: owner?.apiKeyId ?? null,
@@ -114,7 +119,15 @@ export class AnalyticsService {
       classification: null,
       ts: new Date(dto.ts),
     });
-    return this.repo.save(event);
+    try {
+      return await this.repo.save(event);
+    } catch (error) {
+      if (dto.eventRef) {
+        const existing = await this.repo.findOne({ where: { eventRef: dto.eventRef } });
+        if (existing) return existing;
+      }
+      throw error;
+    }
   }
 
   /**

@@ -3,6 +3,11 @@ import { ApiProperty } from '@nestjs/swagger';
 
 /** Event metadata envoyé par le proxy. JAMAIS de contenu de prompt. */
 export class IngestEventDto {
+  @ApiProperty({ required: false, nullable: true, description: 'Stable proxy event reference for idempotency and content correlation' })
+  @IsOptional()
+  @IsString()
+  eventRef?: string | null;
+
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @IsString()

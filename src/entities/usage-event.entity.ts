@@ -8,9 +8,14 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
 @Index(['userId', 'ts'])
 @Index(['provider', 'ts'])
 @Index(['apiKeyId'])
+@Index(['eventRef'], { unique: true, where: '"eventRef" IS NOT NULL' })
 export class UsageEvent {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  /** Stable upstream correlation id, supplied by the proxy when available. */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  eventRef: string | null;
 
   @Column({ type: 'uuid', nullable: true })
   orgId: string | null;

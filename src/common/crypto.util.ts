@@ -10,7 +10,11 @@ const ALGO = 'aes-256-gcm';
 function loadKey(): Buffer {
   const raw = process.env.CONTENT_ENCRYPTION_KEY ?? '';
   if (/^[0-9a-fA-F]{64}$/.test(raw)) return Buffer.from(raw, 'hex');
-  if (raw.length >= 44) return Buffer.from(raw, 'base64').subarray(0, 32);
+  const decoded = raw ? Buffer.from(raw, 'base64') : Buffer.alloc(0);
+  if (decoded.length >= 32) return decoded.subarray(0, 32);
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('CONTENT_ENCRYPTION_KEY must be a 32-byte base64 value or 64-character hex value in production');
+  }
   return Buffer.alloc(32, 7); // dev only — NE PAS utiliser en prod
 }
 
