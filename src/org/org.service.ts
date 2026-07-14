@@ -165,6 +165,14 @@ export class OrgService {
   ) {
     const ws = await this.getWorkspace(userId, workspaceId);
 
+    if (memberId) {
+      const member = await this.members.findOne({ where: { id: memberId, accountId: ws.accountId } });
+      if (!member) throw new NotFoundException('member not found');
+      if (member.workspaceId && member.workspaceId !== workspaceId) {
+        throw new BadRequestException('member belongs to another workspace');
+      }
+    }
+
     // 1. Obtenir une vraie clé OpenRouter (BYOK prioritaire, sinon provisioning).
     let realKey: string;
     if (openRouterKey?.trim()) {

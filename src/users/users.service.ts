@@ -117,6 +117,11 @@ export class UsersService {
 
     if (dto.firstName !== undefined) user.firstName = dto.firstName;
     if (dto.lastName !== undefined) user.lastName = dto.lastName;
+    if (dto.employeeId !== undefined && dto.employeeId !== user.employeeId) {
+      const existing = await this.usersRepository.findOne({ where: { employeeId: dto.employeeId } });
+      if (existing && existing.id !== user.id) throw new ConflictException('Employee ID already registered');
+      user.employeeId = dto.employeeId || null;
+    }
     if (dto.department !== undefined) user.department = dto.department;
     if (dto.position !== undefined) user.position = dto.position;
     if (dto.metadata !== undefined) user.metadata = { ...user.metadata, ...dto.metadata };

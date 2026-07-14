@@ -26,7 +26,7 @@ export class AssistantController {
   @Post('insights/chat')
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiOperation({
-    summary: 'Chat to your data — agent with read-only SQL → semantic-search fallback, can emit chart specs',
+    summary: 'Chat to your data — organization-scoped analytics with optional semantic search, can emit chart specs',
   })
   async chat(@Body() dto: ChatDto, @Req() req: AuthenticatedRequest) {
     return this.assistant.chat(req.user, dto.question, dto.history ?? []);

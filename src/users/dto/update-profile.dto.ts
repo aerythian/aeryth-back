@@ -14,6 +14,12 @@ export class UpdateProfileDto {
   @MaxLength(50)
   lastName?: string;
 
+  @ApiProperty({ example: 'EMP-00000', required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  employeeId?: string;
+
   @ApiProperty({ example: 'Engineering', required: false })
   @IsOptional()
   @IsString()
