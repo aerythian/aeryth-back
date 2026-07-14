@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OrgService } from './org.service';
 
 describe('OrgService invitations', () => {
@@ -25,5 +25,131 @@ describe('OrgService invitations', () => {
     members.count.mockResolvedValue(25);
     invitations.count.mockResolvedValue(0);
     await expect(instance.inviteMember('admin-1', 'new@example.com', 'member')).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('OrgService tenant boundaries', () => {
+  function setup() {
+    const accounts = { findOneByOrFail: jest.fn(), update: jest.fn(), findOne: jest.fn() };
+    const workspaces = { findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn(), delete: jest.fn() };
+    const members = { findOne: jest.fn(), delete: jest.fn(), count: jest.fn() };
+    const users = { findById: jest.fn().mockResolvedValue({ orgId: 'org-1' }) };
+    return { service: new OrgService(accounts as any, workspaces as any, members as any, {} as any, {} as any, users as any, {} as any, {} as any), accounts, workspaces, members };
+  }
+  it('rejects cross-organization and missing workspaces before mutation', async () => {
+    const { service, workspaces } = setup();
+    workspaces.findOne.mockResolvedValue({ id: 'ws', accountId: 'org-2' });
+    await expect(service.getWorkspace('u1', 'ws')).rejects.toBeInstanceOf(ForbiddenException);
+    workspaces.findOne.mockResolvedValue(null); await expect(service.getWorkspace('u1', 'missing')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.createWorkspace('u1', '  ')).rejects.toBeInstanceOf(BadRequestException);
+  });
+  it('validates plan and protects owners from member removal', async () => {
+    const { service, members } = setup();
+    await expect(service.setPlan('u1', 'invalid')).rejects.toBeInstanceOf(BadRequestException);
+    members.findOne.mockResolvedValue({ id: 'm1', accountId: 'org-1', role: 'owner' });
+    await expect(service.removeMember('u1', 'm1')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('creates account ownership once and derives quotas/keys/workspace status from the correct account', async () => {
+    const accounts: any = { findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'org-new', plan: 'free' }), findOneByOrFail: jest.fn().mockResolvedValue({ id: 'org-1', plan: 'starter' }) };
+    const workspaces: any = { find: jest.fn().mockResolvedValue([{ id: 'ws-1', accountId: 'org-1' }, { id: 'ws-2', accountId: 'org-1' }]) };
+    const members: any = { create: jest.fn((v) => v), save: jest.fn().mockResolvedValue(undefined), manager: { query: jest.fn().mockResolvedValue([{ wsid: 'ws-2', cnt: '3' }]) } };
+    const keys: any = { createQueryBuilder: jest.fn().mockReturnValue({ select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), groupBy: jest.fn().mockReturnThis(), getRawMany: jest.fn().mockResolvedValue([{ wsid: 'ws-1', cnt: '2' }]) }) };
+    const users: any = { findById: jest.fn().mockResolvedValue({ id: 'u1', orgId: null, email: 'u@example.com' }), update: jest.fn() };
+    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users, {} as any, {} as any);
+    await expect(service.ensureAccount('u1', 'u@example.com', 'User')).resolves.toMatchObject({ id: 'org-new' });
+    await expect(service.getAccountForUser('u1')).resolves.toMatchObject({ quota: expect.objectContaining({ quotaUsers: 25 }) });
+    await expect(service.listWorkspaces('u1')).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ id: 'ws-1', keyCount: 2, status: 'waiting' }), expect.objectContaining({ id: 'ws-2', eventCount: 3, status: 'connected' })]));
+  });
+
+  it('creates/revokes/binds keys only in the caller organization', async () => {
+    const accounts: any = {};
+    const workspace = { id: 'ws-1', accountId: 'org-1', name: 'Team' };
+    const workspaces: any = { findOne: jest.fn().mockResolvedValue(workspace) };
+    const members: any = { findOne: jest.fn().mockResolvedValue({ id: 'm1', accountId: 'org-1', workspaceId: null }) };
+    const keys: any = { create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'k1' }), findOne: jest.fn().mockResolvedValue({ id: 'k1', accountId: 'org-1', memberId: 'm1', revokedAt: null }), update: jest.fn() };
+    const devices = { upsertKey: jest.fn(), upsert: jest.fn() };
+    const users = { findById: jest.fn().mockResolvedValue({ orgId: 'org-1' }) };
+    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users as any, devices as any, { createKey: jest.fn() } as any);
+    await expect(service.createKey('u1', 'ws-1', 'Laptop', 'm1', ' real-key ')).resolves.toMatchObject({ id: 'k1', secret: 'real-key' });
+    expect(devices.upsertKey).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9]{64}$/), 'm1', 'org-1');
+    await expect(service.revokeKey('u1', 'k1')).resolves.toEqual({ ok: true });
+    await expect(service.bindKeyToIp('real-key', '10.0.0.1')).resolves.toEqual({ ok: true, ip: '10.0.0.1', attributedTo: 'm1' });
+    expect(devices.upsert).toHaveBeenCalledWith('10.0.0.1', 'm1', undefined, 'org-1');
+  });
+
+  it('refuses invalid roles and cross-account members before role/move changes', async () => {
+    const { service, members } = setup();
+    await expect(service.setMemberRole('u1', 'm1', 'owner')).rejects.toBeInstanceOf(BadRequestException);
+    members.findOne.mockResolvedValue({ id: 'm1', accountId: 'other', role: 'member' });
+    await expect(service.moveMember('u1', 'm1', null)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('OrgService workspace, key, and member lifecycle', () => {
+  function lifecycle() {
+    const accounts: any = { findOneByOrFail: jest.fn().mockResolvedValue({ id: 'org-1', plan: 'business' }), update: jest.fn() };
+    const workspaces: any = { findOne: jest.fn().mockResolvedValue({ id: 'ws-1', accountId: 'org-1', name: 'Platform' }), create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'ws-new', accountId: 'org-1', name: 'New' }), delete: jest.fn(), find: jest.fn().mockResolvedValue([]) };
+    const members: any = { findOne: jest.fn().mockResolvedValue({ id: 'm1', accountId: 'org-1', workspaceId: null, role: 'member' }), findOneByOrFail: jest.fn().mockResolvedValue({ id: 'm1', role: 'admin' }), update: jest.fn(), delete: jest.fn(), find: jest.fn().mockResolvedValue([{ id: 'm1' }]), count: jest.fn().mockResolvedValue(0), manager: { query: jest.fn().mockResolvedValue([]) } };
+    const keys: any = { find: jest.fn().mockResolvedValue([{ id: 'k1' }]), findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'k2' }), update: jest.fn(), delete: jest.fn() };
+    const users: any = { findById: jest.fn().mockResolvedValue({ id: 'u1', orgId: 'org-1' }) };
+    const devices: any = { upsert: jest.fn(), upsertKey: jest.fn() };
+    return { service: new OrgService(accounts, workspaces, members, { count: jest.fn() } as any, keys, users, devices, { createKey: jest.fn().mockResolvedValue({ key: 'sk-or-real' }) } as any), accounts, workspaces, members, keys, devices };
+  }
+
+  it('creates, lists, and cascades deletion of a workspace within its organization', async () => {
+    const { service, workspaces, members, keys } = lifecycle();
+    await expect(service.createWorkspace('u1', ' New ')).resolves.toMatchObject({ id: 'ws-new' });
+    await expect(service.listKeys('u1', 'ws-1')).resolves.toEqual([{ id: 'k1' }]);
+    await expect(service.listWorkspaceMembers('u1', 'ws-1')).resolves.toEqual([{ id: 'm1' }]);
+    await expect(service.deleteWorkspace('u1', 'ws-1')).resolves.toEqual({ ok: true });
+    expect(workspaces.create).toHaveBeenCalledWith({ accountId: 'org-1', name: 'New' });
+    expect(members.delete).toHaveBeenCalledWith({ workspaceId: 'ws-1' });
+    expect(keys.delete).toHaveBeenCalledWith({ workspaceId: 'ws-1' });
+  });
+
+  it('provisions and revokes only owned keys, then binds an active key to an IP', async () => {
+    const { service, keys, devices } = lifecycle();
+    await expect(service.createKey('u1', 'ws-1', '', null)).resolves.toMatchObject({ secret: 'sk-or-real', ingestUrl: 'http://localhost:3000/api/analytics/events' });
+    expect(devices.upsertKey).toHaveBeenCalledWith(expect.any(String), 'member:org-1', 'org-1');
+    keys.findOne.mockResolvedValueOnce({ id: 'k1', accountId: 'org-1' });
+    await expect(service.revokeKey('u1', 'k1')).resolves.toEqual({ ok: true });
+    keys.findOne.mockResolvedValueOnce({ id: 'k1', accountId: 'org-1', memberId: 'm1', revokedAt: null });
+    await expect(service.bindKeyToIp(' secret ', '127.0.0.1')).resolves.toEqual({ ok: true, ip: '127.0.0.1', attributedTo: 'm1' });
+    expect(devices.upsert).toHaveBeenCalledWith('127.0.0.1', 'm1', undefined, 'org-1');
+  });
+
+  it('rejects cross-account keys, invalid binding input, and invalid member operations', async () => {
+    const { service, keys, members, workspaces } = lifecycle();
+    keys.findOne.mockResolvedValueOnce({ id: 'k1', accountId: 'other' });
+    await expect(service.revokeKey('u1', 'k1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.bindKeyToIp('', '127.0.0.1')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.setMemberRole('u1', 'm1', 'owner')).rejects.toBeInstanceOf(BadRequestException);
+    workspaces.findOne.mockResolvedValue({ id: 'ws-other', accountId: 'other' });
+    await expect(service.moveMember('u1', 'm1', 'ws-other')).rejects.toBeInstanceOf(ForbiddenException);
+    members.findOne.mockResolvedValue({ id: 'owner', accountId: 'org-1', role: 'owner' });
+    await expect(service.removeMember('u1', 'owner')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('updates valid plans and members, while supporting unassigned workspace moves', async () => {
+    const { service, accounts, members } = lifecycle();
+    accounts.findOneByOrFail.mockResolvedValue({ id: 'org-1', plan: 'enterprise' });
+    members.findOneByOrFail.mockResolvedValueOnce({ id: 'm1', role: 'dpo', accountId: 'org-1', workspaceId: null }).mockResolvedValueOnce({ id: 'm1', role: 'member', accountId: 'org-1', workspaceId: null });
+    await expect(service.setPlan('u1', 'enterprise')).resolves.toMatchObject({ plan: 'enterprise' });
+    await expect(service.setMemberRole('u1', 'm1', 'dpo')).resolves.toMatchObject({ role: 'dpo' });
+    await expect(service.moveMember('u1', 'm1', null)).resolves.toMatchObject({ workspaceId: null });
+    await expect(service.removeMember('u1', 'm1')).resolves.toEqual({ ok: true });
+    expect(accounts.update).toHaveBeenCalledWith('org-1', { plan: 'enterprise' });
+    expect(members.update).toHaveBeenCalledWith('m1', { role: 'dpo' });
+  });
+
+  it('fails closed for unknown/revoked bindings and invalid key provisioning members', async () => {
+    const { service, keys, members } = lifecycle();
+    keys.findOne.mockResolvedValueOnce(null);
+    await expect(service.bindKeyToIp('secret', '127.0.0.1')).rejects.toBeInstanceOf(NotFoundException);
+    keys.findOne.mockResolvedValueOnce({ accountId: 'org-1', revokedAt: new Date() });
+    await expect(service.bindKeyToIp('secret', '127.0.0.1')).rejects.toBeInstanceOf(NotFoundException);
+    members.findOne.mockResolvedValueOnce(null);
+    await expect(service.createKey('u1', 'ws-1', 'Laptop', 'missing')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

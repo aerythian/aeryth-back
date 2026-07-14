@@ -22,3 +22,70 @@ describe('AnalyticsService.ingest', () => {
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ eventRef: dto.eventRef }));
   });
 });
+
+describe('AnalyticsService reporting queries', () => {
+  function qb() {
+    const value: any = {};
+    for (const name of ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'addGroupBy', 'having', 'orderBy', 'addOrderBy', 'limit']) value[name] = jest.fn().mockReturnValue(value);
+    value.getRawOne = jest.fn().mockResolvedValue({ cnt: '0', cost: '0', co2: '0', tokens: '0', users: '0', count: '0' });
+    value.getRawMany = jest.fn().mockResolvedValue([]);
+    return value;
+  }
+
+  it('executes every analytics report with fail-closed organization constraints', async () => {
+    const allBuilders = Array.from({ length: 40 }, qb); const builders = [...allBuilders]; const repo = { createQueryBuilder: jest.fn(() => builders.shift()), findOne: jest.fn() } as any;
+    const service = new AnalyticsService(repo, { find: jest.fn().mockResolvedValue([]), findOne: jest.fn() } as any, {} as any, {} as any);
+    await service.queryUsage(null, { groupBy: 'model' }); await service.summary(null); await service.timeseries(null, 2); await service.usersBreakdown(null); await service.userModels(null, 'u'); await service.userShadowHosts(null, 'u'); await service.toolStatusBreakdown(null); await service.modelsBreakdown(null); await service.modelsTimeseries(null, 2); await service.riskSummary(null); await service.shadowHosts(null); await service.shadowUsers(null); await service.riskByProvider(null); await service.promptUsers(null); await service.sensitiveCategories(null); await service.riskTimeseries(null, 2);
+    expect(repo.createQueryBuilder).toHaveBeenCalled();
+    expect(allBuilders.some((b) => b.andWhere.mock.calls.some((call: unknown[]) => call[0] === '1 = 0'))).toBe(true);
+  });
+
+  it('maps populated reporting rows and applies caller-owned filters', async () => {
+    const builder = (one: any = null, many: any[] = []) => {
+      const value: any = {};
+      for (const name of ['select', 'addSelect', 'where', 'andWhere', 'groupBy', 'addGroupBy', 'having', 'orderBy', 'addOrderBy', 'limit']) value[name] = jest.fn().mockReturnValue(value);
+      value.getRawOne = jest.fn().mockResolvedValue(one); value.getRawMany = jest.fn().mockResolvedValue(many);
+      return value;
+    };
+    const builders = [
+      builder({ cnt: '2', cost: '1.2', co2: '3.4', tokens: '5' }), builder(null, [{ key: 'gpt-4', count: '2', cost: '1.2', co2: '3.4', tokens: '5' }]),
+      builder({ cost: '2', co2: '3', tokens: '4', cnt: '5', users: '1' }), builder(null, [{ model: 'gpt-4', count: '5', cost: '2' }]), builder({ cnt: '2' }), builder(null, [{ userId: 'm1', cost: '2' }]),
+      builder(null, [{ date: '2026-01-01', count: '2', cost: '1', tokens: '3' }]), builder(null, [{ userId: 'm1', count: '2', cost: '1', co2: '2', tokens: '3', models: '1', shadow: '1' }]),
+      builder(null, [{ model: 'gpt', provider: 'openai', count: '2', cost: '1', tokens: '3' }]), builder(null, [{ host: 'shadow.example', provider: 'x', count: '2', tokensIn: '3', cost: '1' }]), builder(null, [{ status: 'approved', count: '2' }]),
+      builder(null, [{ model: 'gpt', provider: 'openai', requests: '2', users: '1', cost: '1', co2: '2', tin: '3', tout: '4', latency: '5.6', shadow: '1' }]), builder(null, [{ date: '2026-01-01', model: 'gpt', count: '2' }]),
+      builder({ total: '4', approved: '1', shadow: '2', unknown: '1', shadowCost: '3', shadowTokensIn: '4', persoEvents: '1', shadowUsers: '2', shadowHosts: '1' }), builder(null, [{ classification: 'perso', count: '1' }]),
+      builder(null, [{ host: 'shadow.example', provider: 'x', count: '2', cost: '1', tokensIn: '3', users: '1' }]), builder(null, [{ userId: 'm1', count: '2', cost: '1', hosts: '1', tokensIn: '3', perso: '1', total: '4' }]),
+      builder(null, [{ provider: 'openai', approved: '1', shadow: '2', unknown: '1', total: '4' }]), builder(null, [{ userId: 'm1', total: '4', perso: '1', ambigu: '1', pro: '2', sensitive: '1', captured: '2', avgSens: '4.6' }]), builder(null, [{ date: '2026-01-01', approved: '1', shadow: '2', unknown: '1' }]),
+    ];
+    const repo: any = { createQueryBuilder: jest.fn(() => builders.shift()), query: jest.fn().mockResolvedValue([{ category: 'pii', count: '2' }]) };
+    const members = { find: jest.fn().mockResolvedValue([{ id: 'm1' }]) };
+    const service = new AnalyticsService(repo, members as any, {} as any, {} as any);
+
+    await expect(service.resolveSelfIds('org-1', 'Me@Example.com')).resolves.toEqual(['m1']);
+    await expect(service.queryUsage('org-1', { groupBy: 'model', limit: 500, provider: 'openai' })).resolves.toMatchObject({ totals: { eventCount: 2, totalCostUsd: 1.2 }, groups: [{ key: 'gpt-4', tokens: 5 }] });
+    await expect(service.summary('org-1', ['m1'])).resolves.toMatchObject({ eventCount: 5, shadowToolCount: 2, byModel: [{ provider: 'openai' }] });
+    await expect(service.timeseries('org-1', 7, ['m1'])).resolves.toEqual([{ date: '2026-01-01', eventCount: 2, costUsd: 1, tokens: 3 }]);
+    await expect(service.usersBreakdown('org-1')).resolves.toEqual([expect.objectContaining({ modelCount: 1, shadowCount: 1 })]);
+    await expect(service.userModels('org-1', 'm1')).resolves.toEqual([expect.objectContaining({ tokens: 3 })]);
+    await expect(service.userShadowHosts('org-1', 'm1')).resolves.toEqual([expect.objectContaining({ tokensIn: 3 })]);
+    await expect(service.toolStatusBreakdown('org-1')).resolves.toEqual([{ status: 'approved', count: 2 }]);
+    await expect(service.modelsBreakdown('org-1')).resolves.toEqual([expect.objectContaining({ tokens: 7, avgLatencyMs: 6 })]);
+    await expect(service.modelsTimeseries('org-1', 7)).resolves.toEqual([{ date: '2026-01-01', model: 'gpt', eventCount: 2 }]);
+    await expect(service.riskSummary('org-1')).resolves.toMatchObject({ shadowShare: 0.5, personalUseShare: 0.25, classification: [{ classification: 'perso', count: 1 }] });
+    await expect(service.shadowHosts('org-1')).resolves.toEqual([expect.objectContaining({ userCount: 1 })]);
+    await expect(service.shadowUsers('org-1')).resolves.toEqual([expect.objectContaining({ personalUseEvents: 1 })]);
+    await expect(service.riskByProvider('org-1')).resolves.toEqual([{ provider: 'openai', approved: 1, shadow: 2, unknown: 1, total: 4 }]);
+    await expect(service.promptUsers('org-1')).resolves.toEqual([expect.objectContaining({ avgSensitivity: 5, professionalEvents: 2 })]);
+    await expect(service.sensitiveCategories('org-1')).resolves.toEqual([{ category: 'pii', count: 2 }]);
+    await expect(service.riskTimeseries('org-1', 7)).resolves.toEqual([{ date: '2026-01-01', approved: 1, shadow: 2, unknown: 1 }]);
+    expect(members.find).toHaveBeenCalledWith({ where: { accountId: 'org-1', email: expect.anything() } });
+  });
+
+  it('uses API-key ownership and resolves duplicate insert races without trusting client identity', async () => {
+    const existing = { id: 'persisted', eventRef: 'e1' };
+    const repo: any = { findOne: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(existing), create: jest.fn((v) => v), save: jest.fn().mockRejectedValue(new Error('duplicate')) };
+    const service = new AnalyticsService(repo, {} as any, { resolveByHash: jest.fn().mockResolvedValue({ employeeId: 'member-1', orgId: 'org-1', apiKeyId: 'key-1' }) } as any, { computeCostUsd: jest.fn().mockReturnValue(1), computeCo2g: jest.fn().mockReturnValue(2) } as any);
+    await expect(service.ingest({ eventRef: 'e1', apiKeyHash: 'hash', userId: 'untrusted', toolStatus: 'approved', host: 'h', ts: '2026-01-01T00:00:00.000Z' } as any)).resolves.toBe(existing);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-1', userId: 'member-1', apiKeyId: 'key-1' }));
+  });
+});
