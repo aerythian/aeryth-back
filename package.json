@@ -5,7 +5,12 @@
   "scripts": {
     "build": "nest build",
     "test": "jest --runInBand",
+    "test:ci": "jest --runInBand --coverage",
     "test:watch": "jest --watch",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"*.{js,json}\"",
+    "secrets:check": "node scripts/check-secrets.mjs",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "check": "npm run build && npm run test:ci && npm run secrets:check && npm run audit:prod",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main"
@@ -44,6 +49,7 @@
     "@types/passport-jwt": "^4.0.1",
     "jest": "^30.4.2",
     "nodemon": "^3.1.0",
+    "prettier": "^3.9.5",
     "ts-jest": "^29.4.11",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
