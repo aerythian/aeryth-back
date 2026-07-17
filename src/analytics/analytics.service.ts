@@ -6,6 +6,7 @@ import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
 import { providerForModel } from '../common/pricing.util';
 import { PricingService } from '../catalog/pricing.service';
+import { CatalogService } from '../catalog/catalog.service';
 import { KeysService } from '../ai/keys.service';
 
 /** Filtres typés pour l'interrogation des metadata d'usage (alternative sûre au text-to-SQL). */
@@ -40,6 +41,7 @@ export class AnalyticsService {
     private readonly members: Repository<Member>,
     private readonly keys: KeysService,
     private readonly pricing: PricingService,
+    private readonly catalog?: CatalogService,
   ) {}
 
   /**
@@ -90,9 +92,6 @@ export class AnalyticsService {
       const existing = await this.repo.findOne({ where: { eventRef: dto.eventRef } });
       if (existing) return existing;
     }
-    const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
-    const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
-
     // Binding employé via la clé API. Le hash prime sur un userId fourni à la main.
     const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
 
@@ -100,6 +99,16 @@ export class AnalyticsService {
     // (userId = memberId pour nos clés d'ingestion). Sans ça les events fuient cross-org.
     const resolvedUserId = owner?.employeeId ?? dto.userId ?? null;
     const orgId = owner?.orgId ?? (await this.resolveOrgId(resolvedUserId));
+    const toolStatus = this.catalog
+      ? await this.catalog.classifyUsage(orgId, {
+          provider: dto.provider ?? null,
+          model: dto.model ?? null,
+          host: dto.host,
+          detectedStatus: dto.toolStatus,
+        })
+      : dto.toolStatus;
+    const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
+    const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
     const event = this.repo.create({
       eventRef: dto.eventRef ?? null,
@@ -108,7 +117,7 @@ export class AnalyticsService {
       apiKeyId: owner?.apiKeyId ?? null,
       appSource: dto.appSource ?? null,
       provider: dto.provider ?? null,
-      toolStatus: dto.toolStatus,
+      toolStatus,
       model: dto.model ?? null,
       tokensIn: dto.tokensIn ?? null,
       tokensOut: dto.tokensOut ?? null,

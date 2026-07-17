@@ -21,6 +21,25 @@ describe('AnalyticsService.ingest', () => {
     await expect(service.ingest(dto)).resolves.toMatchObject({ eventRef: dto.eventRef, orgId: 'org-1' });
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ eventRef: dto.eventRef }));
   });
+
+  it('stores the organization policy classification instead of trusting the proxy status', async () => {
+    const repo = { findOne: jest.fn().mockResolvedValue(null), create: jest.fn((value) => value), save: jest.fn(async (value) => value) } as any;
+    const members = { findOne: jest.fn().mockResolvedValue({ accountId: 'org-1' }) } as any;
+    const pricing = { computeCostUsd: jest.fn().mockReturnValue(0), computeCo2g: jest.fn().mockReturnValue(0) } as any;
+    const catalog = { classifyUsage: jest.fn().mockResolvedValue('unapproved') } as any;
+    const service = new AnalyticsService(repo, members, { resolveByHash: jest.fn() } as any, pricing, catalog);
+
+    await expect(service.ingest({ ...dto, provider: 'openai', model: 'gpt-4o' })).resolves.toMatchObject({
+      orgId: 'org-1',
+      toolStatus: 'unapproved',
+    });
+    expect(catalog.classifyUsage).toHaveBeenCalledWith('org-1', {
+      provider: 'openai',
+      model: 'gpt-4o',
+      host: dto.host,
+      detectedStatus: 'approved',
+    });
+  });
 });
 
 describe('AnalyticsService reporting queries', () => {
