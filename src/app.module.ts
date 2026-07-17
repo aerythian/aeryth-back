@@ -32,6 +32,7 @@ import { AiModel } from './entities/ai-model.entity';
 import { ModelPricing } from './entities/model-pricing.entity';
 import { Invitation } from './entities/invitation.entity';
 import { RawPromptAccess } from './entities/raw-prompt-access.entity';
+import { InitialSchema1759999999000 } from './migrations/1759999999000-initial-schema';
 import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
 
 @Module({
@@ -52,7 +53,7 @@ import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
         // NB: prompt_vectors est géré hors TypeORM par VectorService (colonne pgvector
         // que `synchronize` ne sait pas typer et dropperait à chaque boot).
         entities: [User, Account, Workspace, Member, Invitation, IngestionKey, UsageEvent, RawPrompt, RawPromptAccess, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel, ModelPricing],
-        migrations: [Hardening1760000000000],
+        migrations: [InitialSchema1759999999000, Hardening1760000000000],
         // Production schema changes are applied through reviewed migrations, never at boot.
         synchronize: config.get<string>('NODE_ENV') !== 'production',
         migrationsRun: config.get<string>('NODE_ENV') === 'production',
