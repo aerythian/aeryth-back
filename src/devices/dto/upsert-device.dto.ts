@@ -15,8 +15,4 @@ export class UpsertDeviceDto {
   @IsString()
   hostname?: string;
 
-  @ApiProperty({ required: false, example: 'Decathlon' })
-  @IsOptional()
-  @IsString()
-  org?: string;
 }

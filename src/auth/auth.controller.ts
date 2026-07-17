@@ -6,6 +6,7 @@ import { randomBytes } from 'crypto';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { Public } from './public.decorator';
 import type { AuthenticatedRequest } from './authenticated-request.interface';
 
@@ -42,6 +43,18 @@ export class AuthController {
     res.cookie('auth-token', token, COOKIE_OPTIONS);
     setCsrfCookie(res);
     return { message: 'Registration successful', user };
+  }
+
+  @Post('accept-invitation')
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(201)
+  @ApiOperation({ summary: 'Accept a one-time organization invitation' })
+  async acceptInvitation(@Body() dto: AcceptInvitationDto, @Res({ passthrough: true }) res: Response) {
+    const { user, token } = await this.authService.acceptInvitation(dto);
+    res.cookie('auth-token', token, COOKIE_OPTIONS);
+    setCsrfCookie(res);
+    return { message: 'Invitation accepted', user };
   }
 
   @Post('login')

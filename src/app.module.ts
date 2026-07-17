@@ -30,6 +30,10 @@ import { KeyIdentity } from './devices/key-identity.entity';
 import { AiProvider } from './entities/ai-provider.entity';
 import { AiModel } from './entities/ai-model.entity';
 import { ModelPricing } from './entities/model-pricing.entity';
+import { Invitation } from './entities/invitation.entity';
+import { RawPromptAccess } from './entities/raw-prompt-access.entity';
+import { InitialSchema1759999999000 } from './migrations/1759999999000-initial-schema';
+import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
 
 @Module({
   imports: [
@@ -48,8 +52,11 @@ import { ModelPricing } from './entities/model-pricing.entity';
         database: config.get<string>('DB_NAME', 'hackathon_db'),
         // NB: prompt_vectors est géré hors TypeORM par VectorService (colonne pgvector
         // que `synchronize` ne sait pas typer et dropperait à chaque boot).
-        entities: [User, Account, Workspace, Member, IngestionKey, UsageEvent, RawPrompt, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel, ModelPricing],
-        synchronize: true,
+        entities: [User, Account, Workspace, Member, Invitation, IngestionKey, UsageEvent, RawPrompt, RawPromptAccess, ProcessingPolicy, ApiKey, Device, KeyIdentity, AiProvider, AiModel, ModelPricing],
+        migrations: [InitialSchema1759999999000, Hardening1760000000000],
+        // Production schema changes are applied through reviewed migrations, never at boot.
+        synchronize: config.get<string>('NODE_ENV') !== 'production',
+        migrationsRun: config.get<string>('NODE_ENV') === 'production',
         // Log seulement erreurs/migrations (pas chaque SELECT/UPDATE — noyait le boot
         // de centaines de lignes `query:` et ralentissait le démarrage).
         logging: ['error', 'warn', 'schema'],

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Device } from '../entities/device.entity';
@@ -20,9 +20,11 @@ export class DevicesService {
   }
 
   /** Enregistre/maj une empreinte de clé → employé (dashboard/admin). */
-  async upsertKey(keySha256: string, userId: string, org?: string): Promise<KeyIdentity> {
+  async upsertKey(keySha256: string, userId: string, orgId: string | null): Promise<KeyIdentity> {
+    if (!orgId) throw new ForbiddenException('organization is required');
     const existing = await this.keyRepo.findOne({ where: { keySha256 } });
-    return this.keyRepo.save(this.keyRepo.create({ ...(existing ?? {}), keySha256, userId, org: org ?? null }));
+    if (existing?.org && existing.org !== orgId) throw new ForbiddenException('key identity belongs to another organization');
+    return this.keyRepo.save(this.keyRepo.create({ ...(existing ?? {}), keySha256, userId, org: orgId }));
   }
 
   /**
@@ -38,14 +40,17 @@ export class DevicesService {
     return { userId: ip, hostname: null, org: null };
   }
 
-  list(): Promise<Device[]> {
-    return this.repo.find({ order: { updatedAt: 'DESC' } });
+  list(orgId: string | null): Promise<Device[]> {
+    if (!orgId) return Promise.resolve([]);
+    return this.repo.find({ where: { org: orgId }, order: { updatedAt: 'DESC' } });
   }
 
-  async upsert(ip: string, userId: string, hostname?: string, org?: string): Promise<Device> {
+  async upsert(ip: string, userId: string, hostname: string | undefined, orgId: string | null): Promise<Device> {
+    if (!orgId) throw new ForbiddenException('organization is required');
     const existing = await this.repo.findOne({ where: { ip } });
+    if (existing?.org && existing.org !== orgId) throw new ForbiddenException('device belongs to another organization');
     return this.repo.save(
-      this.repo.create({ ...(existing ?? {}), ip, userId, hostname: hostname ?? null, org: org ?? null }),
+      this.repo.create({ ...(existing ?? {}), ip, userId, hostname: hostname ?? null, org: orgId }),
     );
   }
 }

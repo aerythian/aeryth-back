@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { User } from '../entities/user.entity';
 
 @Injectable()
@@ -14,6 +15,13 @@ export class AuthService {
 
   async register(dto: RegisterDto) {
     const user = await this.usersService.create(dto);
+    const token = this.generateToken(user);
+    const { password: _pw, ...safeUser } = user;
+    return { user: safeUser, token };
+  }
+
+  async acceptInvitation(dto: AcceptInvitationDto) {
+    const user = await this.usersService.acceptInvitation(dto);
     const token = this.generateToken(user);
     const { password: _pw, ...safeUser } = user;
     return { user: safeUser, token };
