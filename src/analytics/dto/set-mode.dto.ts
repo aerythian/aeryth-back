@@ -7,11 +7,6 @@ export class SetModeDto {
   @IsIn(['rgpd', 'full'])
   mode: string;
 
-  @ApiProperty({ required: false, default: 'global' })
-  @IsOptional()
-  @IsString()
-  scope?: string;
-
   // Gate compliance — requis pour passer en full (ignoré pour rgpd).
   @ApiProperty({ required: false })
   @IsOptional()

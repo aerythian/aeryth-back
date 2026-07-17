@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { Public } from '../auth/public.decorator';
@@ -38,15 +38,46 @@ export class AnalyticsController {
     return { mode: await this.mode.getMode(scope ?? 'global') };
   }
 
-  /** Bascule du mode — dashboard (DPO/admin). JWT requis. */
+  /** Global platform kill switch — infrastructure-only, never available to dashboard users. */
   @Post('mode')
+  @Public()
+  @UseGuards(IngestTokenGuard)
+  @ApiOperation({ summary: 'Set the global processing kill switch (infrastructure only)' })
+  async setGlobalMode(@Body() dto: SetModeDto): Promise<{ mode: string }> {
+    const saved = await this.mode.setMode(dto, null);
+    return { mode: saved.mode };
+  }
+
+  /** Politique de traitement de l'organisation — dashboard (DPO/admin). JWT requis. */
+  @Get('processing-policy')
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
-  @ApiOperation({ summary: 'Set processing mode (full requires legalBasis+dpiaRef+cseInformed)' })
-  async setMode(@Body() dto: SetModeDto, @Req() req: AuthenticatedRequest): Promise<{ mode: string }> {
-    const saved = await this.mode.setMode(dto, req.user?.userId ?? null);
-    return { mode: saved.mode };
+  @ApiOperation({ summary: 'Get the authenticated organization processing policy' })
+  async getProcessingPolicy(@Req() req: AuthenticatedRequest) {
+    const policy = await this.mode.getPolicy(this.organizationScope(req));
+    return policy
+      ? this.processingPolicyResponse(policy)
+      : { mode: 'rgpd', legalBasis: null, dpiaRef: null, cseInformed: false, updatedAt: null };
+  }
+
+  @Post('processing-policy')
+  @Roles(UserRole.ADMIN, UserRole.DPO)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Set the authenticated organization processing policy' })
+  async setProcessingPolicy(@Body() dto: SetModeDto, @Req() req: AuthenticatedRequest) {
+    const saved = await this.mode.setMode(dto, req.user.userId, this.organizationScope(req));
+    return this.processingPolicyResponse(saved);
+  }
+
+  private organizationScope(req: AuthenticatedRequest): string {
+    if (!req.user.orgId) throw new BadRequestException('An organization is required to manage processing policy.');
+    return `org:${req.user.orgId}`;
+  }
+
+  private processingPolicyResponse(policy: { mode: string; legalBasis: string | null; dpiaRef: string | null; cseInformed: boolean; updatedAt: Date }) {
+    return { mode: policy.mode, legalBasis: policy.legalBasis, dpiaRef: policy.dpiaRef, cseInformed: policy.cseInformed, updatedAt: policy.updatedAt };
   }
 
   /** Récapitulatif dashboard. JWT requis. */

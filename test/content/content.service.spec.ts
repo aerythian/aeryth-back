@@ -15,8 +15,10 @@ describe('ContentService raw-prompt audit', () => {
 
   it('enforces the full-mode kill switch before any content storage', async () => {
     const rawRepo = { createQueryBuilder: jest.fn() };
-    const service = new ContentService(rawRepo as any, {} as any, {} as any, { isFull: jest.fn().mockResolvedValue(false) } as any, {} as any, {} as any, {} as any, {} as any, { get: jest.fn().mockReturnValue('30') } as any);
-    await expect(service.classifyAndStore({ eventRef: 'e1', requestBody: 'project ticket' } as any)).rejects.toThrow('kill switch');
+    const mode = { isContentAnalysisEnabled: jest.fn().mockResolvedValue(false) };
+    const service = new ContentService(rawRepo as any, {} as any, {} as any, mode as any, {} as any, {} as any, { resolveByHash: jest.fn().mockResolvedValue({ orgId: 'org-1' }) } as any, {} as any, { get: jest.fn().mockReturnValue('30') } as any);
+    await expect(service.classifyAndStore({ eventRef: 'e1', requestBody: 'project ticket', apiKeyHash: 'hash' } as any)).rejects.toThrow('kill switch');
+    expect(mode.isContentAnalysisEnabled).toHaveBeenCalledWith('org-1');
     expect(rawRepo.createQueryBuilder).not.toHaveBeenCalled();
   });
 
@@ -24,7 +26,7 @@ describe('ContentService raw-prompt audit', () => {
     const rawRepo = { create: jest.fn((v) => v), save: jest.fn(), createQueryBuilder: jest.fn() };
     const eventRepo = { update: jest.fn().mockResolvedValue(undefined) };
     const vector = { upsertPromptVector: jest.fn() };
-    const service = new ContentService(rawRepo as any, { create: jest.fn((v) => v), save: jest.fn() } as any, eventRepo as any, { isFull: jest.fn().mockResolvedValue(true) } as any, { embed: jest.fn().mockResolvedValue([0.1]) } as any, vector as any, { resolveByHash: jest.fn().mockResolvedValue({ employeeId: 'member-1', apiKeyId: 'key-1' }) } as any, { classifyRisk: jest.fn().mockResolvedValue({ classification: 'pro', riskLevel: 'high', sensitivityScore: 90, categories: ['credentials'] }) } as any, { get: jest.fn().mockReturnValue('30') } as any);
+    const service = new ContentService(rawRepo as any, { create: jest.fn((v) => v), save: jest.fn() } as any, eventRepo as any, { isContentAnalysisEnabled: jest.fn().mockResolvedValue(true) } as any, { embed: jest.fn().mockResolvedValue([0.1]) } as any, vector as any, { resolveByHash: jest.fn().mockResolvedValue({ employeeId: 'member-1', apiKeyId: 'key-1', orgId: 'org-1' }) } as any, { classifyRisk: jest.fn().mockResolvedValue({ classification: 'pro', riskLevel: 'high', sensitivityScore: 90, categories: ['credentials'] }) } as any, { get: jest.fn().mockReturnValue('30') } as any);
     await expect(service.classifyAndStore({ eventRef: 'e1', requestBody: 'project credentials', apiKeyHash: 'hash', userId: 'untrusted', provider: 'openai' } as any)).resolves.toMatchObject({ classification: 'pro', riskLevel: 'high', judge: 'llm' });
     expect(vector.upsertPromptVector).toHaveBeenCalledWith(expect.objectContaining({ eventRef: 'e1', userId: 'member-1', apiKeyId: 'key-1' }));
     expect(rawRepo.save).toHaveBeenCalledWith(expect.objectContaining({ userId: 'member-1', ciphertext: expect.any(String) }));
@@ -34,8 +36,8 @@ describe('ContentService raw-prompt audit', () => {
   it('falls back to local classification and erases raw/vector data by user', async () => {
     const rawRepo = { create: jest.fn((v) => v), save: jest.fn(), find: jest.fn().mockResolvedValue([{ eventRef: 'e1' }, { eventRef: 'e2' }]), delete: jest.fn(), createQueryBuilder: jest.fn() };
     const vector = { upsertPromptVector: jest.fn(), deleteByRefs: jest.fn() };
-    const service = new ContentService(rawRepo as any, { create: jest.fn((v) => v), save: jest.fn() } as any, { update: jest.fn().mockResolvedValue(undefined) } as any, { isFull: jest.fn().mockResolvedValue(true) } as any, { embed: jest.fn().mockResolvedValue([0.1]) } as any, vector as any, { resolveByHash: jest.fn() } as any, { classifyRisk: jest.fn().mockRejectedValue(new Error('offline')) } as any, { get: jest.fn().mockReturnValue('30') } as any);
-    await expect(service.classifyAndStore({ eventRef: 'e1', requestBody: 'holiday recipe' } as any)).resolves.toMatchObject({ classification: 'perso', judge: 'regex' });
+    const service = new ContentService(rawRepo as any, { create: jest.fn((v) => v), save: jest.fn() } as any, { update: jest.fn().mockResolvedValue(undefined) } as any, { isContentAnalysisEnabled: jest.fn().mockResolvedValue(true) } as any, { embed: jest.fn().mockResolvedValue([0.1]) } as any, vector as any, { resolveByHash: jest.fn().mockResolvedValue({ employeeId: 'member-1', apiKeyId: 'key-1', orgId: 'org-1' }) } as any, { classifyRisk: jest.fn().mockRejectedValue(new Error('offline')) } as any, { get: jest.fn().mockReturnValue('30') } as any);
+    await expect(service.classifyAndStore({ eventRef: 'e1', requestBody: 'holiday recipe', apiKeyHash: 'hash' } as any)).resolves.toMatchObject({ classification: 'perso', judge: 'regex' });
     await service.eraseUser('member-1');
     expect(vector.deleteByRefs).toHaveBeenCalledWith(['e1', 'e2']); expect(rawRepo.delete).toHaveBeenCalledWith({ userId: 'member-1' });
   });

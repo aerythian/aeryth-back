@@ -2,7 +2,17 @@ import { AnalyticsController } from '../../src/analytics/analytics.controller';
 import { UserRole } from '../../src/entities/user.entity';
 
 describe('AnalyticsController scoping', () => {
-  const mode = { getMode: jest.fn(), setMode: jest.fn() };
+  const mode = { getMode: jest.fn(), getPolicy: jest.fn(), setMode: jest.fn() };
+  it('reads and updates only the authenticated organization processing policy', async () => {
+    const policy = { mode: 'full', legalBasis: 'contract', dpiaRef: 'DPIA-1', cseInformed: true, updatedAt: new Date('2026-01-01') };
+    mode.getPolicy.mockResolvedValue(policy); mode.setMode.mockResolvedValue(policy);
+    const controller = new AnalyticsController({} as any, mode as any);
+    const req = { user: { userId: 'admin-1', role: UserRole.ADMIN, orgId: 'org-1' } } as any;
+    await expect(controller.getProcessingPolicy(req)).resolves.toMatchObject({ mode: 'full', dpiaRef: 'DPIA-1' });
+    await controller.setProcessingPolicy({ mode: 'rgpd' } as any, req);
+    expect(mode.getPolicy).toHaveBeenCalledWith('org:org-1');
+    expect(mode.setMode).toHaveBeenCalledWith({ mode: 'rgpd' }, 'admin-1', 'org:org-1');
+  });
   it('ignores a regular user supplied filter and resolves identity server-side', async () => {
     const analytics = { resolveSelfIds: jest.fn().mockResolvedValue(['member-1']), summary: jest.fn().mockResolvedValue({}) };
     const controller = new AnalyticsController(analytics as any, mode as any);

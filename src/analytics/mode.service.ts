@@ -30,12 +30,23 @@ export class ModeService {
     return (await this.getMode(scope)) === 'full';
   }
 
-  async setMode(dto: SetModeDto, updatedBy: string | null): Promise<ProcessingPolicy> {
-    const scope = dto.scope ?? 'global';
+  /** Content capture requires both the platform kill switch and the organization opt-in. */
+  async isContentAnalysisEnabled(orgId: string | null): Promise<boolean> {
+    if (!orgId || !(await this.isFull('global'))) return false;
+    return this.isFull(`org:${orgId}`);
+  }
+
+  async getPolicy(scope: string): Promise<ProcessingPolicy | null> {
+    return this.repo.findOne({ where: { scope } });
+  }
+
+  async setMode(dto: SetModeDto, updatedBy: string | null, scope = 'global'): Promise<ProcessingPolicy> {
+    const legalBasis = dto.legalBasis?.trim();
+    const dpiaRef = dto.dpiaRef?.trim();
 
     if (dto.mode === 'full') {
       // Gate compliance (FR12) — bloquant.
-      if (!dto.legalBasis || !dto.dpiaRef || dto.cseInformed !== true) {
+      if (!legalBasis || !dpiaRef || dto.cseInformed !== true) {
         throw new BadRequestException(
           'Passage en mode full interdit: legalBasis + dpiaRef + cseInformed=true requis (RGPD §6).',
         );
@@ -47,8 +58,8 @@ export class ModeService {
       ...(existing ?? {}),
       scope,
       mode: dto.mode,
-      legalBasis: dto.mode === 'full' ? (dto.legalBasis ?? null) : null,
-      dpiaRef: dto.mode === 'full' ? (dto.dpiaRef ?? null) : null,
+      legalBasis: dto.mode === 'full' ? legalBasis! : null,
+      dpiaRef: dto.mode === 'full' ? dpiaRef! : null,
       cseInformed: dto.mode === 'full' ? true : false,
       updatedBy,
     });
