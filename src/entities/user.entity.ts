@@ -42,6 +42,10 @@ export class User {
   @Column({ type: 'enum', enum: UserRole, default: UserRole.USER })
   role: UserRole;
 
+  /** Bumped to invalidate all existing JWTs for this user (logout-all / forced revoke). */
+  @Column({ type: 'int', default: 0 })
+  tokenVersion: number;
+
   @CreateDateColumn({ type: 'timestamp' })
   createdAt: Date;
 

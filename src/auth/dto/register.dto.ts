@@ -1,7 +1,22 @@
-import { IsEmail, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RegisterDto {
+  @ApiProperty({ example: 'Acme France', description: 'Display name for the new organization' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  organizationName: string;
+
+  @ApiProperty({ example: 'acme-fr', description: 'Unique organization identifier (letters, numbers, hyphens)' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  @IsString()
+  @Matches(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/)
+  @MaxLength(63)
+  organizationIdentifier: string;
+
   @ApiProperty({ example: 'user@example.com' })
   @IsEmail()
   email: string;
@@ -22,17 +37,6 @@ export class RegisterDto {
   @IsString()
   @MaxLength(50)
   lastName?: string;
-
-  @ApiProperty({ example: 'EMP-00421', required: false, description: 'Stable employee identifier' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  employeeId?: string;
-
-  @ApiProperty({ example: '6f1c…uuid', required: false })
-  @IsOptional()
-  @IsUUID()
-  orgId?: string;
 
   @ApiProperty({ example: 'Engineering', required: false })
   @IsOptional()

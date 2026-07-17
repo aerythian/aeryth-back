@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { ILike, Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
@@ -43,6 +43,17 @@ export class AnalyticsService {
   ) {}
 
   /**
+   * Attribution ids (member ids) belonging to a caller, resolved by their email
+   * within their org. Used to confine non-privileged users to their own data —
+   * derived server-side from the JWT, never trusted from the client.
+   */
+  async resolveSelfIds(orgId: string | null, email: string | null): Promise<string[]> {
+    if (!orgId || !email) return [];
+    const mine = await this.members.find({ where: { accountId: orgId, email: ILike(email) } });
+    return mine.map((m) => m.id);
+  }
+
+  /**
    * Résout l'org (account) propriétaire d'un event depuis le userId résolu par le proxy.
    * Nos clés d'ingestion attribuent `userId = memberId` → member.accountId = org.
    * Renvoie null si non résolu (event non rattaché à une org).
@@ -75,6 +86,10 @@ export class AnalyticsService {
 
   /** Ingère un event metadata du proxy. Calcule coût + CO2 ici (tarifs DB / OpenRouter). */
   async ingest(dto: IngestEventDto): Promise<UsageEvent> {
+    if (dto.eventRef) {
+      const existing = await this.repo.findOne({ where: { eventRef: dto.eventRef } });
+      if (existing) return existing;
+    }
     const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
     const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
@@ -87,6 +102,7 @@ export class AnalyticsService {
     const orgId = owner?.orgId ?? (await this.resolveOrgId(resolvedUserId));
 
     const event = this.repo.create({
+      eventRef: dto.eventRef ?? null,
       orgId,
       userId: resolvedUserId,
       apiKeyId: owner?.apiKeyId ?? null,
@@ -103,7 +119,15 @@ export class AnalyticsService {
       classification: null,
       ts: new Date(dto.ts),
     });
-    return this.repo.save(event);
+    try {
+      return await this.repo.save(event);
+    } catch (error) {
+      if (dto.eventRef) {
+        const existing = await this.repo.findOne({ where: { eventRef: dto.eventRef } });
+        if (existing) return existing;
+      }
+      throw error;
+    }
   }
 
   /**

@@ -15,7 +15,7 @@ export class ChatTurnDto {
 export class ChatDto {
   @ApiProperty({
     example: 'Show shadow-AI cost per provider as a bar chart.',
-    description: 'Natural-language question for the data agent (run_sql → semantic_search, can emit charts)',
+    description: 'Natural-language question for the organization-scoped data agent (analytics and optional semantic search, can emit charts)',
   })
   @IsString()
   @MinLength(1)

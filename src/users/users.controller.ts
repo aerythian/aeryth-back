@@ -1,6 +1,5 @@
-import { Controller, Get, Patch, Body, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Patch, Body, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UsersService } from './users.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import type { AuthenticatedRequest } from '../auth/authenticated-request.interface';
@@ -9,7 +8,6 @@ import type { AuthenticatedRequest } from '../auth/authenticated-request.interfa
 @ApiBearerAuth()
 @ApiCookieAuth('auth-token')
 @Controller('user')
-@UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 

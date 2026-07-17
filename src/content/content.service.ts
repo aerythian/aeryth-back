@@ -1,9 +1,12 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { UsageEvent } from '../entities/usage-event.entity';
+import { Member } from '../entities/member.entity';
+import { ApiKey } from '../entities/api-key.entity';
+import { RawPromptAccess } from '../entities/raw-prompt-access.entity';
 import { ClassifyDto } from './dto/classify.dto';
 import { encrypt, decrypt } from '../common/crypto.util';
 import { ModeService } from '../analytics/mode.service';
@@ -22,12 +25,15 @@ import { AiService } from '../ai/ai.service';
  * rien n'est stocké (kill switch FR13 respecté même si le proxy se trompe).
  */
 @Injectable()
-export class ContentService {
+export class ContentService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(ContentService.name);
   private readonly retentionDays: number;
+  private readonly purgeIntervalMs: number;
+  private purgeTimer: NodeJS.Timeout | null = null;
 
   constructor(
     @InjectRepository(RawPrompt) private readonly rawRepo: Repository<RawPrompt>,
+    @InjectRepository(RawPromptAccess) private readonly accessRepo: Repository<RawPromptAccess>,
     @InjectRepository(UsageEvent) private readonly eventRepo: Repository<UsageEvent>,
     private readonly mode: ModeService,
     private readonly embedding: EmbeddingService,
@@ -37,6 +43,19 @@ export class ContentService {
     config: ConfigService,
   ) {
     this.retentionDays = Number(config.get<string>('RAW_RETENTION_DAYS', '30'));
+    this.purgeIntervalMs = Math.max(Number(config.get<string>('RAW_PURGE_INTERVAL_MS', String(60 * 60 * 1000))), 60_000);
+  }
+
+  onApplicationBootstrap(): void {
+    void this.purgeExpired().catch((error: Error) => this.logger.error(`raw prompt purge failed: ${error.message}`));
+    this.purgeTimer = setInterval(() => {
+      void this.purgeExpired().catch((error: Error) => this.logger.error(`raw prompt purge failed: ${error.message}`));
+    }, this.purgeIntervalMs);
+    this.purgeTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.purgeTimer) clearInterval(this.purgeTimer);
   }
 
   async classifyAndStore(dto: ClassifyDto): Promise<{
@@ -100,7 +119,7 @@ export class ContentService {
 
     // 3) Classification + risque (dérivés) sur l'event metadata si on le retrouve.
     await this.eventRepo
-      .update({ id: dto.eventRef }, { classification, riskLevel, sensitivityScore, riskCategories })
+      .update({ eventRef: dto.eventRef }, { classification, riskLevel, sensitivityScore, riskCategories })
       .catch(() => undefined);
 
     this.logger.log(
@@ -137,15 +156,30 @@ export class ContentService {
    * Lecture DÉCHIFFRÉE d'un prompt (accès DPO/audit — sensible).
    * Renvoie le texte en clair. À tracer en prod (qui a lu quoi).
    */
-  async readRaw(eventRef: string): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
-    const row = await this.rawRepo.findOne({ where: { eventRef } });
+  async readRaw(
+    orgId: string | null,
+    actorUserId: string,
+    eventRef: string,
+  ): Promise<{ eventRef: string; userId: string | null; prompt: string } | null> {
+    const row = await this.rawScope(orgId)
+      .andWhere('r."eventRef" = :eventRef', { eventRef })
+      .getOne();
     if (!row) return null;
+    await this.recordAccess(orgId, actorUserId, 'read', row.eventRef);
     return { eventRef: row.eventRef, userId: row.userId, prompt: decrypt(row.ciphertext) };
   }
 
   /** Liste des derniers prompts déchiffrés (accès DPO/audit). */
-  async listRaw(limit = 20): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
-    const rows = await this.rawRepo.find({ order: { createdAt: 'DESC' }, take: limit });
+  async listRaw(
+    orgId: string | null,
+    actorUserId: string,
+    limit = 20,
+  ): Promise<{ eventRef: string; userId: string | null; provider: string | null; prompt: string; createdAt: Date }[]> {
+    const rows = await this.rawScope(orgId)
+      .orderBy('r.createdAt', 'DESC')
+      .take(Math.min(Math.max(limit, 1), 100))
+      .getMany();
+    if (orgId) await this.recordAccess(orgId, actorUserId, 'list', null);
     return rows.map((r) => ({
       eventRef: r.eventRef,
       userId: r.userId,
@@ -153,6 +187,30 @@ export class ContentService {
       prompt: decrypt(r.ciphertext),
       createdAt: r.createdAt,
     }));
+  }
+
+  /**
+   * Scopes raw prompts before their ciphertext is ever read/decrypted. RawPrompt predates
+   * orgId, so ownership is resolved from the linked API key, member attribution, or the
+   * canonical non-nominative machine identity (`member:<accountId>`). Unknown ownership
+   * is intentionally excluded.
+   */
+  private rawScope(orgId: string | null) {
+    const qb = this.rawRepo
+      .createQueryBuilder('r')
+      .leftJoin(Member, 'm', 'm.id::text = r."userId"')
+      .leftJoin(ApiKey, 'k', 'k.id = r."apiKeyId"');
+
+    if (!orgId) return qb.where('1 = 0');
+    return qb.where(
+      '(m."accountId" = :orgId OR k."orgId" = :orgId OR r."userId" = :machineId)',
+      { orgId, machineId: `member:${orgId}` },
+    );
+  }
+
+  private async recordAccess(orgId: string | null, actorUserId: string, action: 'read' | 'list', eventRef: string | null): Promise<void> {
+    if (!orgId) return;
+    await this.accessRepo.save(this.accessRepo.create({ orgId, actorUserId, action, eventRef }));
   }
 
   /**

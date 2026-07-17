@@ -1,11 +1,12 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { createHash } from 'crypto';
+import { IsNull, Repository } from 'typeorm';
+import { createHash, randomBytes } from 'crypto';
 import { Account } from '../entities/account.entity';
 import { Workspace } from '../entities/workspace.entity';
 import { Member } from '../entities/member.entity';
 import { IngestionKey } from '../entities/ingestion-key.entity';
+import { Invitation } from '../entities/invitation.entity';
 import { UsersService } from '../users/users.service';
 import { DevicesService } from '../devices/devices.service';
 import { OpenRouterService } from '../ai/openrouter.service';
@@ -31,6 +32,7 @@ export class OrgService {
     @InjectRepository(Account) private readonly accounts: Repository<Account>,
     @InjectRepository(Workspace) private readonly workspaces: Repository<Workspace>,
     @InjectRepository(Member) private readonly members: Repository<Member>,
+    @InjectRepository(Invitation) private readonly invitations: Repository<Invitation>,
     @InjectRepository(IngestionKey) private readonly keys: Repository<IngestionKey>,
     private readonly users: UsersService,
     private readonly devices: DevicesService,
@@ -165,6 +167,14 @@ export class OrgService {
   ) {
     const ws = await this.getWorkspace(userId, workspaceId);
 
+    if (memberId) {
+      const member = await this.members.findOne({ where: { id: memberId, accountId: ws.accountId } });
+      if (!member) throw new NotFoundException('member not found');
+      if (member.workspaceId && member.workspaceId !== workspaceId) {
+        throw new BadRequestException('member belongs to another workspace');
+      }
+    }
+
     // 1. Obtenir une vraie clé OpenRouter (BYOK prioritaire, sinon provisioning).
     let realKey: string;
     if (openRouterKey?.trim()) {
@@ -264,7 +274,7 @@ export class OrgService {
    * le membre est directement rattaché à cette équipe ; sinon il reste sans équipe
    * (à affecter ensuite via moveMember). Email unique par compte.
    */
-  async inviteMember(userId: string, email: string, role: string, workspaceId?: string | null): Promise<Member> {
+  async inviteMember(userId: string, email: string, role: string, workspaceId?: string | null): Promise<{ id: string; email: string; role: string; workspaceId: string | null; expiresAt: Date; acceptanceToken: string }> {
     if (!email?.trim()) throw new BadRequestException('email required');
     if (!ROLES.includes(role) || role === 'owner') throw new BadRequestException('invalid role');
     const accountId = await this.requireAccountId(userId);
@@ -273,7 +283,7 @@ export class OrgService {
     const account = await this.accounts.findOneByOrFail({ id: accountId });
     const limit = (PLAN_QUOTAS[account.plan] ?? PLAN_QUOTAS.free).quotaUsers;
     if (limit !== null) {
-      const current = await this.members.count({ where: { accountId } });
+      const current = (await this.members.count({ where: { accountId } })) + (await this.invitations.count({ where: { accountId, acceptedAt: IsNull() } }));
       if (current >= limit) {
         throw new BadRequestException(
           `User limit reached (${current}/${limit} on ${account.plan}). Upgrade to add seats.`,
@@ -286,11 +296,17 @@ export class OrgService {
       await this.getWorkspace(userId, workspaceId); // valide l'appartenance au compte
       ws = workspaceId;
     }
-    const exists = await this.members.findOne({ where: { accountId, email: email.trim() } });
+    const normalizedEmail = email.trim().toLowerCase();
+    const exists = await this.members.findOne({ where: { accountId, email: normalizedEmail } });
     if (exists) throw new BadRequestException('member already exists');
-    return this.members.save(
-      this.members.create({ accountId, workspaceId: ws, email: email.trim(), role }),
-    );
+    const token = randomBytes(32).toString('base64url');
+    const invitation = await this.invitations.save(this.invitations.create({
+      accountId, workspaceId: ws, email: normalizedEmail, role, tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), acceptedAt: null,
+    }));
+    // Email delivery is intentionally external to this API. Return the one-time secret
+    // only to the inviting administrator so it can be passed through an approved channel.
+    return { id: invitation.id, email: invitation.email, role: invitation.role, workspaceId: invitation.workspaceId, expiresAt: invitation.expiresAt, acceptanceToken: token };
   }
 
   async setMemberRole(userId: string, memberId: string, role: string): Promise<Member> {

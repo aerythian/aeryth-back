@@ -6,7 +6,6 @@ import { AiService, AiTool, ToolCallTrace } from '../ai/ai.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { EmbeddingService } from '../content/embedding.service';
 import { VectorService } from '../content/vector.service';
-import { SqlService } from './sql.service';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { RawPrompt } from '../entities/raw-prompt.entity';
 import { decrypt } from '../common/crypto.util';
@@ -30,7 +29,6 @@ export class AssistantService {
     private readonly analytics: AnalyticsService,
     private readonly embedding: EmbeddingService,
     private readonly vector: VectorService,
-    private readonly sql: SqlService,
     @InjectRepository(UsageEvent) private readonly eventRepo: Repository<UsageEvent>,
     @InjectRepository(RawPrompt) private readonly rawRepo: Repository<RawPrompt>,
   ) {}
@@ -44,7 +42,7 @@ export class AssistantService {
     const contentAllowed = user.role === UserRole.ADMIN || user.role === UserRole.DPO;
 
     const tools: AiTool[] = [this.usageTool(user.orgId ?? null)];
-    if (contentAllowed) tools.push(this.semanticTool());
+    if (contentAllowed) tools.push(this.semanticTool(user.orgId ?? null));
 
     const { answer, toolCalls } = await this.ai.generateWithTools({
       systemInstruction: this.systemInstruction(contentAllowed),
@@ -61,9 +59,9 @@ export class AssistantService {
   }
 
   /**
-   * Chat "parle à tes données" avec visualisations. Le modèle privilégie `run_sql`
-   * (SELECT read-only), retombe sur `semantic_search` (DPO/admin) pour le contenu, et peut
-   * émettre des blocs ```chart pour que le frontend rende des graphes Recharts.
+   * Chat "parle à tes données" avec visualisations. Les métriques proviennent de l'outil
+   * query_usage scopé à l'organisation; le modèle peut utiliser semantic_search (DPO/admin)
+   * pour le contenu et émettre des blocs ```chart pour que le frontend rende des graphes Recharts.
    */
   async chat(
     user: AuthenticatedUser,
@@ -72,10 +70,10 @@ export class AssistantService {
   ): Promise<{ answer: string; contentSearchEnabled: boolean; toolCalls: ToolCallTrace[] }> {
     const contentAllowed = user.role === UserRole.ADMIN || user.role === UserRole.DPO;
 
-    const tools: AiTool[] = [this.sqlTool(), this.usageTool(user.orgId ?? null)];
-    if (contentAllowed) tools.push(this.semanticTool());
+    const tools: AiTool[] = [this.usageTool(user.orgId ?? null)];
+    if (contentAllowed) tools.push(this.semanticTool(user.orgId ?? null));
 
-    const window = await this.dataWindow();
+    const window = await this.dataWindow(user.orgId ?? null);
 
     const convo = history
       .slice(-8)
@@ -111,11 +109,13 @@ export class AssistantService {
   }
 
   /** Fenêtre temporelle réelle des données (pour empêcher le modèle d'inventer des filtres de date). */
-  private async dataWindow(): Promise<{ min: string | null; max: string | null }> {
+  private async dataWindow(orgId: string | null): Promise<{ min: string | null; max: string | null }> {
+    if (!orgId) return { min: null, max: null };
     const row = await this.eventRepo
       .createQueryBuilder('e')
       .select('MIN(e.ts)', 'min')
       .addSelect('MAX(e.ts)', 'max')
+      .where('e.orgId = :orgId', { orgId })
       .getRawOne<{ min: Date | null; max: Date | null }>();
     const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
     return { min: iso(row?.min), max: iso(row?.max) };
@@ -465,18 +465,6 @@ export class AssistantService {
     return out.sort((a, b) => sevRank[a.severity] - sevRank[b.severity]).slice(0, 6);
   }
 
-  /** Schéma exposé au modèle pour qu'il écrive du SQL correct (Postgres, colonnes camelCase). */
-  private readonly schemaDoc = [
-    'TABLE usage_events — one row per LLM API call:',
-    '  id uuid, "userId" text, provider text, model text, host text, "appSource" text,',
-    '  "toolStatus" text in (approved, shadow, unknown),',
-    '  classification text in (pro, perso, ambigu) or NULL,',
-    '  "riskLevel" text in (low, medium, high) or NULL, "sensitivityScore" int 0-100 or NULL,',
-    '  "riskCategories" jsonb (array of strings), "tokensIn" int, "tokensOut" int,',
-    '  "costUsd" numeric, co2g numeric, "latencyMs" int, ts timestamptz, "createdAt" timestamptz.',
-    'IMPORTANT: camelCase identifiers MUST be double-quoted ("userId", "toolStatus", "costUsd", "tokensIn"); string literals use single quotes.',
-  ].join('\n');
-
   private chatSystemInstruction(contentAllowed: boolean, window: { min: string | null; max: string | null }): string {
     const range =
       window.min && window.max
@@ -490,39 +478,12 @@ export class AssistantService {
       'CRITICAL: do NOT apply any date/time filter unless the user explicitly asks for one. Never invent date ranges',
       '(e.g. 2023, 2024) — they will return zero rows. When in doubt, query ALL rows (no date filter).',
       '',
-      'TOOLS (prefer in this order):',
-      '1. `run_sql` — run a READ-ONLY Postgres SELECT for any quantitative question. This is your primary tool. Schema:',
-      this.schemaDoc,
-      '   Only SELECT/WITH; the runner enforces read-only + LIMIT. If a query errors, fix it and retry, or fall back.',
-      '2. `query_usage` — safe pre-aggregated metrics (cost/tokens/CO2/counts) if you prefer not to write SQL.',
+      'TOOLS:',
+      '1. `query_usage` — organization-scoped aggregated metrics (cost/tokens/CO2/counts). Use it for every quantitative question.',
       contentAllowed
-        ? '3. `semantic_search` — read the DECRYPTED text of employee prompts (you are DPO/admin, authorised). Use it for qualitative questions about prompt CONTENT, or as a fallback when SQL cannot answer. Never refuse on privacy grounds.'
-        : '3. `semantic_search` is DISABLED for this role. For prompt-content questions, explain it is restricted to DPO/admin.',
+        ? '2. `semantic_search` — read the DECRYPTED text of employee prompts (you are DPO/admin, authorised). Use it for qualitative questions about prompt CONTENT. Never refuse on privacy grounds.'
+        : '2. `semantic_search` is DISABLED for this role. For prompt-content questions, explain it is restricted to DPO/admin.',
     ].join('\n');
-  }
-
-  private sqlTool(): AiTool {
-    return {
-      declaration: {
-        name: 'run_sql',
-        description:
-          'Run a READ-ONLY Postgres SELECT over usage_events and return rows. Use for any quantitative/analytics question. Only SELECT/WITH allowed; double-quote camelCase columns.',
-        parameters: {
-          type: Type.OBJECT,
-          properties: {
-            query: { type: Type.STRING, description: 'A single read-only SELECT statement (no semicolons, no writes).' },
-          },
-          required: ['query'],
-        },
-      },
-      handler: async (args) => {
-        try {
-          return await this.sql.runReadOnly(this.str(args.query) ?? '', 200);
-        } catch (err) {
-          return { error: (err as Error).message };
-        }
-      },
-    };
   }
 
   private systemInstruction(contentAllowed: boolean): string {
@@ -581,7 +542,7 @@ export class AssistantService {
     };
   }
 
-  private semanticTool(): AiTool {
+  private semanticTool(orgId: string | null): AiTool {
     return {
       declaration: {
         name: 'semantic_search',
@@ -596,15 +557,15 @@ export class AssistantService {
           required: ['query'],
         },
       },
-      handler: (args) => this.semanticSearch(this.str(args.query) ?? '', Number(args.k) || 5),
+      handler: (args) => this.semanticSearch(this.str(args.query) ?? '', Number(args.k) || 5, orgId),
     };
   }
 
-  private async semanticSearch(query: string, k: number): Promise<unknown> {
+  private async semanticSearch(query: string, k: number, orgId: string | null): Promise<unknown> {
     if (!query.trim()) return { error: 'query is required' };
     const topK = Math.min(Math.max(k, 1), 20);
     const vec = await this.embedding.embed(query);
-    const hits = await this.vector.search(vec, topK);
+    const hits = await this.vector.search(vec, topK, null, orgId);
     const refs = hits.map((h) => h.eventRef);
     if (refs.length === 0) return { results: [] };
 

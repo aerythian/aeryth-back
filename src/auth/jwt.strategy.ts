@@ -1,6 +1,6 @@
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PassportStrategy } from '@nestjs/passport';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { UserRole } from '../entities/user.entity';
@@ -12,6 +12,7 @@ interface JwtPayload {
   email: string;
   role: UserRole;
   orgId: string | null;
+  tokenVersion?: number;
 }
 
 @Injectable()
@@ -34,19 +35,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
-    // L'orgId du token est figé à l'inscription (souvent null car le compte est
-    // provisionné après). On le re-résout depuis la DB pour un cloisonnement fiable.
-    let orgId = payload.orgId ?? null;
-    if (!orgId) {
-      const user = await this.users.findById(payload.userId).catch(() => null);
-      orgId = user?.orgId ?? null;
+    // Le token ne fait autorité que sur l'identité. On re-résout tout le reste
+    // (role, orgId, …) depuis la DB à chaque requête : une rétrogradation ou un
+    // changement d'org prend effet immédiatement, pas au bout de 7 jours.
+    const user = await this.users.findById(payload.userId).catch(() => null);
+    if (!user) throw new UnauthorizedException();
+
+    // Révocation : un logout / changement de mot de passe bump le tokenVersion,
+    // ce qui invalide instantanément tous les JWT émis précédemment.
+    if ((user.tokenVersion ?? 0) !== (payload.tokenVersion ?? 0)) {
+      throw new UnauthorizedException('token revoked');
     }
+
     return {
-      userId: payload.userId,
-      employeeId: payload.employeeId ?? null,
-      email: payload.email,
-      role: payload.role,
-      orgId,
+      userId: user.id,
+      employeeId: user.employeeId ?? null,
+      email: user.email,
+      role: user.role,
+      orgId: user.orgId ?? null,
     };
   }
 }

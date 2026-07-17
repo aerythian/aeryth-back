@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { User } from '../entities/user.entity';
 
 @Injectable()
@@ -15,7 +16,15 @@ export class AuthService {
   async register(dto: RegisterDto) {
     const user = await this.usersService.create(dto);
     const token = this.generateToken(user);
-    return { user, token };
+    const { password: _pw, ...safeUser } = user;
+    return { user: safeUser, token };
+  }
+
+  async acceptInvitation(dto: AcceptInvitationDto) {
+    const user = await this.usersService.acceptInvitation(dto);
+    const token = this.generateToken(user);
+    const { password: _pw, ...safeUser } = user;
+    return { user: safeUser, token };
   }
 
   async login(dto: LoginDto) {
@@ -34,7 +43,16 @@ export class AuthService {
     return this.usersService.findById(userId);
   }
 
-  /** Identité signée dans le JWT (non falsifiable) — sert au provisioning self-service. */
+  /** Revoke every active session for the user (bump tokenVersion). Called on logout. */
+  async logout(userId: string): Promise<void> {
+    await this.usersService.bumpTokenVersion(userId);
+  }
+
+  /**
+   * Identité signée dans le JWT (non falsifiable). Seuls `userId` et
+   * `tokenVersion` font autorité — le reste (role, orgId) est re-résolu depuis
+   * la DB à chaque requête (cf. JwtStrategy) pour éviter les claims périmés.
+   */
   private generateToken(user: User): string {
     return this.jwtService.sign({
       userId: user.id,
@@ -42,6 +60,7 @@ export class AuthService {
       email: user.email,
       role: user.role,
       orgId: user.orgId ?? null,
+      tokenVersion: user.tokenVersion ?? 0,
     });
   }
 }

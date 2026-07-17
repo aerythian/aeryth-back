@@ -4,6 +4,7 @@ import { Account } from '../entities/account.entity';
 import { Workspace } from '../entities/workspace.entity';
 import { Member } from '../entities/member.entity';
 import { IngestionKey } from '../entities/ingestion-key.entity';
+import { Invitation } from '../entities/invitation.entity';
 import { UsersModule } from '../users/users.module';
 import { DevicesModule } from '../devices/devices.module';
 import { AiModule } from '../ai/ai.module';
@@ -13,7 +14,7 @@ import { BindController } from './bind.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Account, Workspace, Member, IngestionKey]),
+    TypeOrmModule.forFeature([Account, Workspace, Member, Invitation, IngestionKey]),
     UsersModule,
     DevicesModule,
     AiModule,
