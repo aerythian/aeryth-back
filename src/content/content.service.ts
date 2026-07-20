@@ -66,8 +66,11 @@ export class ContentService implements OnApplicationBootstrap, OnModuleDestroy {
     judge: 'llm' | 'regex';
     stored: boolean;
   }> {
-    // Garde-fou kill switch: si le mode effectif n'est pas full, on REFUSE.
-    if (!(await this.mode.isFull('global'))) {
+    // Organization identity comes only from the trusted API-key binding, never caller input.
+    const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
+
+    // Both the global kill switch and the organization must opt in.
+    if (!(await this.mode.isContentAnalysisEnabled(owner?.orgId ?? null))) {
       throw new ForbiddenException('content-analysis désactivé (mode rgpd) — kill switch FR13');
     }
 
@@ -90,7 +93,6 @@ export class ContentService implements OnApplicationBootstrap, OnModuleDestroy {
     }
 
     // Binding employé via la clé API (le hash prime sur un userId fourni à la main).
-    const owner = dto.apiKeyHash ? await this.keys.resolveByHash(dto.apiKeyHash) : null;
     const userId = owner?.employeeId ?? dto.userId ?? null;
     const apiKeyId = owner?.apiKeyId ?? null;
 
