@@ -503,8 +503,15 @@ export class AnalyticsService {
   async riskSummary(orgId: string | null): Promise<{
     totalEvents: number;
     approvedEvents: number;
+    unapprovedEvents: number;
     shadowEvents: number;
     unknownEvents: number;
+    policyViolationEvents: number;
+    policyViolationShare: number;
+    policyViolationUsers: number;
+    policyViolationDestinations: number;
+    policyViolationTokensIn: number;
+    policyViolationCostUsd: number;
     shadowShare: number;
     shadowCostUsd: number;
     shadowUsers: number;
@@ -518,8 +525,13 @@ export class AnalyticsService {
       .createQueryBuilder('e')
       .select('COUNT(*)', 'total')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unapproved')", 'unapproved')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
+      .addSelect("COUNT(DISTINCT e.userId) FILTER (WHERE e.toolStatus IN ('unapproved','shadow'))", 'policyUsers')
+      .addSelect("COUNT(DISTINCT e.host) FILTER (WHERE e.toolStatus IN ('unapproved','shadow'))", 'policyDestinations')
+      .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus IN ('unapproved','shadow')),0)", 'policyTokensIn')
+      .addSelect("COALESCE(SUM(e.costUsd) FILTER (WHERE e.toolStatus IN ('unapproved','shadow')),0)", 'policyCost')
       .addSelect("COALESCE(SUM(e.costUsd) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'shadowCost')
       .addSelect("COALESCE(SUM(e.tokensIn) FILTER (WHERE e.toolStatus = 'shadow'),0)", 'shadowTokensIn')
       .addSelect("COUNT(*) FILTER (WHERE e.classification = 'perso')", 'persoEvents')
@@ -529,8 +541,13 @@ export class AnalyticsService {
     const t = await tQb.getRawOne<{
       total: string;
       approved: string;
+      unapproved: string;
       shadow: string;
       unknown: string;
+      policyUsers: string;
+      policyDestinations: string;
+      policyTokensIn: string;
+      policyCost: string;
       shadowCost: string;
       shadowTokensIn: string;
       persoEvents: string;
@@ -549,13 +566,22 @@ export class AnalyticsService {
       .getRawMany<{ classification: string; count: string }>();
 
     const total = Number(t?.total ?? 0);
+    const unapproved = Number(t?.unapproved ?? 0);
     const shadow = Number(t?.shadow ?? 0);
+    const policyViolations = unapproved + shadow;
     const perso = Number(t?.persoEvents ?? 0);
     return {
       totalEvents: total,
       approvedEvents: Number(t?.approved ?? 0),
+      unapprovedEvents: unapproved,
       shadowEvents: shadow,
       unknownEvents: Number(t?.unknown ?? 0),
+      policyViolationEvents: policyViolations,
+      policyViolationShare: total > 0 ? policyViolations / total : 0,
+      policyViolationUsers: Number(t?.policyUsers ?? 0),
+      policyViolationDestinations: Number(t?.policyDestinations ?? 0),
+      policyViolationTokensIn: Number(t?.policyTokensIn ?? 0),
+      policyViolationCostUsd: Number(t?.policyCost ?? 0),
       shadowShare: total > 0 ? shadow / total : 0,
       shadowCostUsd: Number(t?.shadowCost ?? 0),
       shadowUsers: Number(t?.shadowUsers ?? 0),
@@ -644,14 +670,15 @@ export class AnalyticsService {
     }));
   }
 
-  /** Accès approuvé vs shadow PAR fournisseur (off-channel) — dashboard Risk. */
+  /** Accès approuvé, non approuvé et hors canal PAR fournisseur — dashboard Risk. */
   async riskByProvider(orgId: string | null): Promise<
-    { provider: string; approved: number; shadow: number; unknown: number; total: number }[]
+    { provider: string; approved: number; unapproved: number; shadow: number; unknown: number; total: number }[]
   > {
     const qb = this.repo
       .createQueryBuilder('e')
       .select('e.provider', 'provider')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unapproved')", 'unapproved')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
       .addSelect('COUNT(*)', 'total')
@@ -660,11 +687,52 @@ export class AnalyticsService {
     const rows = await qb
       .groupBy('e.provider')
       .orderBy('shadow', 'DESC')
-      .getRawMany<{ provider: string; approved: string; shadow: string; unknown: string; total: string }>();
+      .getRawMany<{ provider: string; approved: string; unapproved: string; shadow: string; unknown: string; total: string }>();
 
     return rows.map((r) => ({
       provider: r.provider,
       approved: Number(r.approved),
+      unapproved: Number(r.unapproved),
+      shadow: Number(r.shadow),
+      unknown: Number(r.unknown),
+      total: Number(r.total),
+    }));
+  }
+
+  /** Accès approuvé, non approuvé et hors canal PAR modèle — dashboard Risk. */
+  async riskByModel(orgId: string | null): Promise<
+    { model: string; provider: string | null; approved: number; unapproved: number; shadow: number; unknown: number; total: number }[]
+  > {
+    const qb = this.repo
+      .createQueryBuilder('e')
+      .select('e.model', 'model')
+      .addSelect('e.provider', 'provider')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unapproved')", 'unapproved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
+      .addSelect('COUNT(*)', 'total')
+      .where('e.model IS NOT NULL');
+    this.scope(qb, orgId);
+    const rows = await qb
+      .groupBy('e.model')
+      .addGroupBy('e.provider')
+      .orderBy('total', 'DESC')
+      .getRawMany<{
+        model: string;
+        provider: string | null;
+        approved: string;
+        unapproved: string;
+        shadow: string;
+        unknown: string;
+        total: string;
+      }>();
+
+    return rows.map((r) => ({
+      model: r.model,
+      provider: r.provider,
+      approved: Number(r.approved),
+      unapproved: Number(r.unapproved),
       shadow: Number(r.shadow),
       unknown: Number(r.unknown),
       total: Number(r.total),
@@ -749,15 +817,16 @@ export class AnalyticsService {
     }));
   }
 
-  /** Tendance du risque par jour (approved / shadow / unknown) — dashboard Risk. */
+  /** Tendance du risque par jour (approved / unapproved / shadow / unknown) — dashboard Risk. */
   async riskTimeseries(
     orgId: string | null,
     days = 30,
-  ): Promise<{ date: string; approved: number; shadow: number; unknown: number }[]> {
+  ): Promise<{ date: string; approved: number; unapproved: number; shadow: number; unknown: number }[]> {
     const qb = this.repo
       .createQueryBuilder('e')
       .select("to_char(date_trunc('day', e.ts), 'YYYY-MM-DD')", 'date')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'approved')", 'approved')
+      .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unapproved')", 'unapproved')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'shadow')", 'shadow')
       .addSelect("COUNT(*) FILTER (WHERE e.toolStatus = 'unknown')", 'unknown')
       .where("e.ts >= NOW() - (:days * INTERVAL '1 day')", { days });
@@ -765,11 +834,12 @@ export class AnalyticsService {
     const rows = await qb
       .groupBy("date_trunc('day', e.ts)")
       .orderBy("date_trunc('day', e.ts)", 'ASC')
-      .getRawMany<{ date: string; approved: string; shadow: string; unknown: string }>();
+      .getRawMany<{ date: string; approved: string; unapproved: string; shadow: string; unknown: string }>();
 
     return rows.map((r) => ({
       date: r.date,
       approved: Number(r.approved),
+      unapproved: Number(r.unapproved),
       shadow: Number(r.shadow),
       unknown: Number(r.unknown),
     }));

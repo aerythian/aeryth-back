@@ -32,10 +32,11 @@ describe('AnalyticsController scoping', () => {
   });
 
   it('passes organization scope to privileged analytics reports and pins a regular-user drill-down', async () => {
-    const analytics: any = { resolveSelfIds: jest.fn().mockResolvedValue(['self']), usersBreakdown: jest.fn(), toolStatusBreakdown: jest.fn(), modelsBreakdown: jest.fn(), modelsTimeseries: jest.fn(), riskSummary: jest.fn(), shadowHosts: jest.fn(), riskTimeseries: jest.fn(), promptUsers: jest.fn(), sensitiveCategories: jest.fn(), userModels: jest.fn(), userShadowHosts: jest.fn() };
+    const analytics: any = { resolveSelfIds: jest.fn().mockResolvedValue(['self']), usersBreakdown: jest.fn(), toolStatusBreakdown: jest.fn(), modelsBreakdown: jest.fn(), modelsTimeseries: jest.fn(), riskSummary: jest.fn(), shadowHosts: jest.fn(), riskByProvider: jest.fn(), riskByModel: jest.fn(), riskTimeseries: jest.fn(), promptUsers: jest.fn(), sensitiveCategories: jest.fn(), userModels: jest.fn(), userShadowHosts: jest.fn() };
     const controller = new AnalyticsController(analytics, mode as any); const admin = { user: { role: UserRole.ADMIN, orgId: 'org-1', email: 'a@example.com' } } as any; const user = { user: { role: UserRole.USER, orgId: 'org-1', email: 'u@example.com' } } as any;
-    await controller.usersBreakdown(admin); await controller.toolStatus(admin); await controller.modelsBreakdown(admin); await controller.modelsTimeseries(admin, '2'); await controller.riskSummary(admin); await controller.shadowHosts(admin); await controller.riskTimeseries(admin, '0'); await controller.promptUsers(admin); await controller.promptCategories(admin); await controller.userModels(user, 'other'); await controller.userShadowHosts(user, 'other');
+    await controller.usersBreakdown(admin); await controller.toolStatus(admin); await controller.modelsBreakdown(admin); await controller.modelsTimeseries(admin, '2'); await controller.riskSummary(admin); await controller.shadowHosts(admin); await controller.riskByProvider(admin); await controller.riskByModel(admin); await controller.riskTimeseries(admin, '0'); await controller.promptUsers(admin); await controller.promptCategories(admin); await controller.userModels(user, 'other'); await controller.userShadowHosts(user, 'other');
     expect(analytics.usersBreakdown).toHaveBeenCalledWith('org-1'); expect(analytics.modelsTimeseries).toHaveBeenCalledWith('org-1', 2); expect(analytics.riskTimeseries).toHaveBeenCalledWith('org-1', 30);
+    expect(analytics.riskByProvider).toHaveBeenCalledWith('org-1'); expect(analytics.riskByModel).toHaveBeenCalledWith('org-1');
     expect(analytics.userModels).toHaveBeenCalledWith('org-1', 'self'); expect(analytics.userShadowHosts).toHaveBeenCalledWith('org-1', 'self');
   });
 });
