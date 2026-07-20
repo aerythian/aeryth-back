@@ -45,6 +45,11 @@ export class DevicesService {
     return this.repo.find({ where: { org: orgId }, order: { updatedAt: 'DESC' } });
   }
 
+  listKeys(orgId: string | null): Promise<KeyIdentity[]> {
+    if (!orgId) return Promise.resolve([]);
+    return this.keyRepo.find({ where: { org: orgId }, order: { updatedAt: 'DESC' } });
+  }
+
   async upsert(ip: string, userId: string, hostname: string | undefined, orgId: string | null): Promise<Device> {
     if (!orgId) throw new ForbiddenException('organization is required');
     const existing = await this.repo.findOne({ where: { ip } });

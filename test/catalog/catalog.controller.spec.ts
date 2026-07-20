@@ -1,13 +1,49 @@
+import { BadRequestException } from '@nestjs/common';
 import { CatalogController } from '../../src/catalog/catalog.controller';
+
 describe('CatalogController', () => {
-  it('delegates catalog administration and only sends supplied pricing fields', async () => {
-    const catalog = { getCatalog: jest.fn(), listProviders: jest.fn(), createProvider: jest.fn(), updateProvider: jest.fn(), deleteProvider: jest.fn(), listModels: jest.fn(), createModel: jest.fn(), updateModel: jest.fn(), deleteModel: jest.fn() };
-    const pricing = { listPricing: jest.fn(), sync: jest.fn(), upsertManual: jest.fn() };
-    const controller = new CatalogController(catalog as any, pricing as any);
-    controller.getCatalog(); controller.listProviders(); controller.createProvider({ name: 'p' } as any); controller.updateProvider('p', { approved: true } as any); controller.deleteProvider('p');
-    controller.listModels(); controller.createModel({ id: 'm' } as any); controller.updateModel('m', { approved: true } as any); controller.deleteModel('m'); controller.listPricing(); controller.syncPricing();
-    controller.updatePricing('gpt', { priceIn: 1, co2Per1k: 2 } as any);
-    expect(catalog.updateProvider).toHaveBeenCalledWith('p', { approved: true });
-    expect(pricing.upsertManual).toHaveBeenCalledWith('gpt', { priceIn: '1', co2Per1k: '2' });
+  const catalog = () => ({
+    getCatalog: jest.fn(),
+    listProviders: jest.fn(),
+    setProviderApproval: jest.fn(),
+    listModels: jest.fn(),
+    setModelApproval: jest.fn(),
+  });
+  const request = { user: { orgId: 'org-a', userId: 'user-a' } } as any;
+
+  it('delegates organization-scoped provider and model settings', () => {
+    const service = catalog();
+    const controller = new CatalogController(service as any);
+
+    controller.getCatalog();
+    controller.listProviders(request);
+    controller.updateProvider(request, 'provider-1', { approved: false });
+    controller.listModels(request);
+    controller.updateModel(request, 'model-1', { approved: true });
+
+    expect(service.listProviders).toHaveBeenCalledWith('org-a');
+    expect(service.setProviderApproval).toHaveBeenCalledWith(
+      'org-a',
+      'user-a',
+      'provider-1',
+      false,
+    );
+    expect(service.listModels).toHaveBeenCalledWith('org-a');
+    expect(service.setModelApproval).toHaveBeenCalledWith(
+      'org-a',
+      'user-a',
+      'model-1',
+      true,
+    );
+  });
+
+  it('rejects dashboard catalog access without an organization', () => {
+    const controller = new CatalogController(catalog() as any);
+    expect(() =>
+      controller.listProviders({ user: { orgId: null } } as any),
+    ).toThrow(BadRequestException);
+    expect(() =>
+      controller.listModels({ user: { orgId: null } } as any),
+    ).toThrow(BadRequestException);
   });
 });

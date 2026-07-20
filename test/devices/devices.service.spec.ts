@@ -3,7 +3,7 @@ import { DevicesService } from '../../src/devices/devices.service';
 
 describe('DevicesService tenant enforcement', () => {
   const repo = () => ({ findOne: jest.fn(), find: jest.fn(), create: jest.fn((v) => v), save: jest.fn(async (v) => v) });
-  const keyRepo = () => ({ findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn(async (v) => v) });
+  const keyRepo = () => ({ findOne: jest.fn(), find: jest.fn(), create: jest.fn((v) => v), save: jest.fn(async (v) => v) });
 
   it('rejects cross-organization key and device overwrites', async () => {
     const devices = repo(); const keys = keyRepo();
@@ -14,13 +14,16 @@ describe('DevicesService tenant enforcement', () => {
     await expect(service.upsert('10.0.0.1', 'u1', undefined, 'org-b')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('requires an organization for writes and scopes device listing', async () => {
+  it('requires an organization for writes and scopes identity listings', async () => {
     const devices = repo(); const keys = keyRepo(); const service = new DevicesService(devices as any, keys as any);
     await expect(service.upsertKey('a'.repeat(64), 'u1', null)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.upsert('10.0.0.1', 'u1', undefined, null)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.list(null)).resolves.toEqual([]);
+    await expect(service.listKeys(null)).resolves.toEqual([]);
     await service.list('org-a');
+    await service.listKeys('org-a');
     expect(devices.find).toHaveBeenCalledWith({ where: { org: 'org-a' }, order: { updatedAt: 'DESC' } });
+    expect(keys.find).toHaveBeenCalledWith({ where: { org: 'org-a' }, order: { updatedAt: 'DESC' } });
   });
 
   it('auto-registers unknown devices without assigning them to an organization', async () => {

@@ -198,14 +198,24 @@ export class AnalyticsController {
     return this.analytics.shadowUsers(req.user.orgId ?? null);
   }
 
-  /** Accès approuvé vs shadow par fournisseur (off-channel). JWT requis. */
+  /** Accès approuvé, non approuvé et hors canal par fournisseur. JWT requis. */
   @Get('risk/by-provider')
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
-  @ApiOperation({ summary: 'Approved vs shadow access per provider (off-channel usage)' })
+  @ApiOperation({ summary: 'Approved, unapproved, shadow and unknown access per provider' })
   async riskByProvider(@Req() req: AuthenticatedRequest) {
     return this.analytics.riskByProvider(req.user.orgId ?? null);
+  }
+
+  /** Accès approuvé, non approuvé et hors canal par modèle. JWT requis. */
+  @Get('risk/by-model')
+  @Roles(UserRole.ADMIN, UserRole.DPO)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Approved, unapproved, shadow and unknown access per model' })
+  async riskByModel(@Req() req: AuthenticatedRequest) {
+    return this.analytics.riskByModel(req.user.orgId ?? null);
   }
 
   /** Tendance du risque par jour. JWT requis. */
@@ -213,7 +223,7 @@ export class AnalyticsController {
   @Roles(UserRole.ADMIN, UserRole.DPO)
   @ApiBearerAuth()
   @ApiCookieAuth('auth-token')
-  @ApiOperation({ summary: 'Daily approved/shadow/unknown counts over the last N days' })
+  @ApiOperation({ summary: 'Daily approved/unapproved/shadow/unknown counts over the last N days' })
   async riskTimeseries(@Req() req: AuthenticatedRequest, @Query('days') days?: string) {
     const n = Math.min(Math.max(Number(days) || 30, 1), 365);
     return this.analytics.riskTimeseries(req.user.orgId ?? null, n);
