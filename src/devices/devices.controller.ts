@@ -52,6 +52,16 @@ export class DevicesController {
     return this.devices.list(req.user.orgId);
   }
 
+  /** List registered API-key fingerprints for the current organization. */
+  @Get('keys')
+  @Roles(UserRole.ADMIN, UserRole.DPO)
+  @ApiBearerAuth()
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'List API key fingerprints mapped to employees' })
+  listKeys(@Req() req: AuthenticatedRequest) {
+    return this.devices.listKeys(req.user.orgId);
+  }
+
   /** Nommer/mettre à jour un poste (ip → userId). Dashboard (JWT global). */
   @Post()
   @Roles(UserRole.ADMIN, UserRole.DPO)
