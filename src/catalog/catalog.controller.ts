@@ -27,6 +27,10 @@ export class CatalogController {
     return this.catalog.getCatalog();
   }
 
+  // TODO(tenant-catalog): providers, models, and pricing are global tables while
+  // this controller authorizes organization admins/DPOs. Do not expose these
+  // mutation endpoints in the customer console until catalog ownership is either
+  // tenant-scoped or restricted to a dedicated platform-admin role.
   // --- gestion (admin/DPO) ---
   @Get('providers')
   @Roles(UserRole.ADMIN, UserRole.DPO)
