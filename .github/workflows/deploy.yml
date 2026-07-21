@@ -20,6 +20,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # Lifted to job level so the redeploy step can test it in an `if:` — a step's
+    # own `env:` block is not yet available when its `if:` is evaluated.
+    env:
+      COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -53,10 +58,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Trigger Coolify redeploy
-        if: env.HOOK != ''
-        env:
-          HOOK: ${{ secrets.COOLIFY_WEBHOOK }}
-          TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        if: env.COOLIFY_WEBHOOK != ''
         run: |
-          curl --fail --silent --show-error "$HOOK" \
-            --header "Authorization: Bearer $TOKEN"
+          curl --fail --silent --show-error "$COOLIFY_WEBHOOK" \
+            --header "Authorization: Bearer $COOLIFY_TOKEN"
