@@ -22,7 +22,10 @@ describe('AuthController session contract', () => {
     await expect(controller.logout({ user: { userId: 'u1' } } as any, res as any)).resolves.toEqual({ message: 'Logout successful' });
     expect(auth.logout).toHaveBeenCalledWith('u1');
     expect(res.clearCookie).toHaveBeenCalledWith('auth-token');
-    expect(res.clearCookie).toHaveBeenCalledWith('csrf-token');
+    // The CSRF cookie is scoped to COOKIE_DOMAIN when set, and a clear only matches a
+    // cookie of identical scope — so the domain has to be repeated here or logout would
+    // leave it behind. Undefined in tests, where the variable is unset.
+    expect(res.clearCookie).toHaveBeenCalledWith('csrf-token', { domain: undefined });
     await expect(controller.me({ user: { userId: 'u1' } } as any)).resolves.toEqual(user);
   });
 });

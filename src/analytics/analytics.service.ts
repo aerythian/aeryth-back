@@ -4,6 +4,8 @@ import { ILike, Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
+import { IngestKeyEventDto } from './dto/ingest-key-event.dto';
+import { IngestionKey } from '../entities/ingestion-key.entity';
 import { providerForModel } from '../common/pricing.util';
 import { PricingService } from '../catalog/pricing.service';
 import { CatalogService } from '../catalog/catalog.service';
@@ -137,6 +139,61 @@ export class AnalyticsService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Ingère un event du relais OSS, authentifié par clé (`/v1/w/{ws}/{key}/events`).
+   *
+   * Différence essentielle avec `ingest` : l'attribution ne vient pas du payload mais
+   * de la clé, résolue par le guard. Le relais tourne chez le client, donc son corps
+   * de requête n'est pas de confiance pour dire à qui appartient l'event — le prendre
+   * de la clé garantit qu'aucun event ne peut atterrir dans l'org d'un autre.
+   */
+  async ingestFromKey(key: IngestionKey, dto: IngestKeyEventDto): Promise<UsageEvent> {
+    const orgId = key.accountId;
+    // Clé nominative → userId = memberId. Clé machine (memberId null) → convention
+    // `member:<accountId>`, que resolveOrgId sait relire : l'usage reste rattaché à
+    // l'org sans désigner de personne.
+    const userId = key.memberId ?? `member:${orgId}`;
+
+    const toolStatus = this.catalog
+      ? await this.catalog.classifyUsage(orgId, {
+          provider: dto.provider ?? null,
+          model: dto.model ?? null,
+          host: dto.host,
+          detectedStatus: dto.toolStatus,
+        })
+      : dto.toolStatus;
+
+    const cost = this.pricing.computeCostUsd(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
+    const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
+
+    const event = this.repo.create({
+      // Le contrat relais ne porte pas d'eventRef : pas de dédoublonnage possible ici,
+      // contrairement au canal proxy. Un renvoi après timeout crée un doublon.
+      eventRef: null,
+      orgId,
+      userId,
+      apiKeyId: null,
+      appSource: dto.appSource ?? null,
+      provider: dto.provider ?? null,
+      toolStatus,
+      model: dto.model ?? null,
+      tokensIn: dto.tokensIn ?? null,
+      tokensOut: dto.tokensOut ?? null,
+      costUsd: cost.toFixed(6),
+      co2g: co2.toFixed(4),
+      latencyMs: dto.latencyMs ?? null,
+      host: dto.host,
+      classification: null,
+      // Le relais date en millisecondes depuis epoch, là où le proxy envoie de l'ISO.
+      ts: new Date(dto.ts),
+    });
+
+    // `cacheCreation` / `cacheRead` sont acceptés par le DTO (le relais les envoie et
+    // `forbidNonWhitelisted` rejetterait la requête sinon) mais pas stockés : UsageEvent
+    // n'a pas ces colonnes. Les garder demande une migration.
+    return this.repo.save(event);
   }
 
   /**
