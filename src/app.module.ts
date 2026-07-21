@@ -34,9 +34,13 @@ import { Invitation } from './entities/invitation.entity';
 import { RawPromptAccess } from './entities/raw-prompt-access.entity';
 import { OrganizationProviderPolicy } from './entities/organization-provider-policy.entity';
 import { OrganizationModelPolicy } from './entities/organization-model-policy.entity';
+import { TelemetryConnector } from './entities/telemetry-connector.entity';
+import { TelemetryDelivery } from './entities/telemetry-delivery.entity';
 import { InitialSchema1759999999000 } from './migrations/1759999999000-initial-schema';
 import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
 import { OrganizationCatalogPolicy1760000001000 } from './migrations/1760000001000-organization-catalog-policy';
+import { TelemetryConnectors1760000002000 } from './migrations/1760000002000-telemetry-connectors';
+import { TelemetryModule } from './telemetry/telemetry.module';
 
 @Module({
   imports: [
@@ -74,11 +78,14 @@ import { OrganizationCatalogPolicy1760000001000 } from './migrations/17600000010
           ModelPricing,
           OrganizationProviderPolicy,
           OrganizationModelPolicy,
+          TelemetryConnector,
+          TelemetryDelivery,
         ],
         migrations: [
           InitialSchema1759999999000,
           Hardening1760000000000,
           OrganizationCatalogPolicy1760000001000,
+          TelemetryConnectors1760000002000,
         ],
         // Production schema changes are applied through reviewed migrations, never at boot.
         synchronize: config.get<string>('NODE_ENV') !== 'production',
@@ -102,6 +109,7 @@ import { OrganizationCatalogPolicy1760000001000 } from './migrations/17600000010
     CatalogModule,
     DevicesModule,
     OrgModule,
+    TelemetryModule,
   ],
   // Global default-deny: every route is authenticated (JwtAuthGuard) unless
   // @Public(), then role-checked (RolesGuard) where @Roles(...) is present.
