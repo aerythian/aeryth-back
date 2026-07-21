@@ -10,6 +10,25 @@ import { AcceptInvitationDto } from './dto/accept-invitation.dto';
 import { Public } from './public.decorator';
 import type { AuthenticatedRequest } from './authenticated-request.interface';
 
+/**
+ * Parent domain shared by the API and the web app, e.g. `.example.com`.
+ *
+ * Only the CSRF cookie uses it. That cookie is the one the browser's JS has to
+ * read back (double-submit: the value returns as a header), and `document.cookie`
+ * is scoped by host — so when the front is served from a different subdomain than
+ * the API, a host-only cookie is simply invisible to it and every mutation fails
+ * with "Missing CSRF token". Widening it to the shared parent makes it readable
+ * from both.
+ *
+ * Unset in dev, where front and back are both `localhost` and already share
+ * cookies (they ignore the port), and unset whenever both are served from one
+ * origin — host-only is the tighter default.
+ */
+const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || undefined;
+
+// Deliberately NOT widened to COOKIE_DOMAIN: the session cookie never needs to
+// be read by JS, only sent back to this API, which a host-only cookie already
+// does. Keeping it host-only means a neighbouring subdomain cannot see it.
 const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
@@ -21,6 +40,7 @@ const CSRF_COOKIE_OPTIONS = {
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'lax' as const,
   maxAge: 7 * 24 * 60 * 60 * 1000,
+  domain: COOKIE_DOMAIN,
 };
 
 function setCsrfCookie(res: Response): void {
@@ -86,7 +106,9 @@ export class AuthController {
     // Bump tokenVersion → invalidates every JWT for this user (all devices).
     await this.authService.logout(req.user.userId);
     res.clearCookie('auth-token');
-    res.clearCookie('csrf-token');
+    // Must repeat the domain: a clear only matches a cookie with the same scope,
+    // so omitting it would leave the widened CSRF cookie in place after logout.
+    res.clearCookie('csrf-token', { domain: COOKIE_DOMAIN });
     return { message: 'Logout successful' };
   }
 
