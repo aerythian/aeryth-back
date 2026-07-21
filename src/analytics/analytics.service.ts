@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Repository } from 'typeorm';
+import { DataSource, ILike, Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
@@ -8,6 +8,7 @@ import { providerForModel } from '../common/pricing.util';
 import { PricingService } from '../catalog/pricing.service';
 import { CatalogService } from '../catalog/catalog.service';
 import { KeysService } from '../ai/keys.service';
+import { TelemetryService } from '../telemetry/telemetry.service';
 
 /** Filtres typés pour l'interrogation des metadata d'usage (alternative sûre au text-to-SQL). */
 export interface UsageQuery {
@@ -42,6 +43,8 @@ export class AnalyticsService {
     private readonly keys: KeysService,
     private readonly pricing: PricingService,
     private readonly catalog?: CatalogService,
+    private readonly dataSource?: DataSource,
+    private readonly telemetry?: TelemetryService,
   ) {}
 
   /**
@@ -129,6 +132,15 @@ export class AnalyticsService {
       ts: new Date(dto.ts),
     });
     try {
+      // The usage event and its outbound jobs commit atomically. A failed customer
+      // connector can never delay proxy ingestion because delivery is asynchronous.
+      if (this.dataSource && this.telemetry && orgId) {
+        return await this.dataSource.transaction(async (manager) => {
+          const saved = await manager.getRepository(UsageEvent).save(event);
+          await this.telemetry!.enqueueUsageRecorded(manager, saved);
+          return saved;
+        });
+      }
       return await this.repo.save(event);
     } catch (error) {
       if (dto.eventRef) {

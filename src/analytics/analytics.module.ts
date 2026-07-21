@@ -8,9 +8,10 @@ import { ModeService } from './mode.service';
 import { AnalyticsController } from './analytics.controller';
 import { AiModule } from '../ai/ai.module';
 import { CatalogModule } from '../catalog/catalog.module';
+import { TelemetryModule } from '../telemetry/telemetry.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([UsageEvent, ProcessingPolicy, Member]), AiModule, CatalogModule],
+  imports: [TypeOrmModule.forFeature([UsageEvent, ProcessingPolicy, Member]), AiModule, CatalogModule, TelemetryModule],
   providers: [AnalyticsService, ModeService],
   controllers: [AnalyticsController],
   exports: [ModeService, AnalyticsService],
