@@ -44,6 +44,12 @@ const CSRF_COOKIE_OPTIONS = {
 };
 
 function setCsrfCookie(res: Response): void {
+  // Anyone who visited before COOKIE_DOMAIN existed still holds a host-only
+  // csrf-token. Left in place the browser sends BOTH, and cookie-parser keeps only
+  // the first — which RFC 6265 orders as the older one, never the value the front
+  // just read from the domain-scoped cookie. That mismatch is a permanent 403 the
+  // user cannot escape without clearing cookies by hand, so drop the stale one.
+  if (COOKIE_DOMAIN) res.clearCookie('csrf-token');
   res.cookie('csrf-token', randomBytes(32).toString('base64url'), CSRF_COOKIE_OPTIONS);
 }
 
@@ -109,6 +115,9 @@ export class AuthController {
     // Must repeat the domain: a clear only matches a cookie with the same scope,
     // so omitting it would leave the widened CSRF cookie in place after logout.
     res.clearCookie('csrf-token', { domain: COOKIE_DOMAIN });
+    // And clear the host-only variant too, for sessions predating COOKIE_DOMAIN:
+    // the scoped clear above does not match it, so it would survive logout.
+    if (COOKIE_DOMAIN) res.clearCookie('csrf-token');
     return { message: 'Logout successful' };
   }
 
