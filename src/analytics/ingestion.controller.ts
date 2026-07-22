@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AnalyticsService } from './analytics.service';
 import { IngestKeyEventDto } from './dto/ingest-key-event.dto';
 import { IngestionKeyGuard, IngestionKeyRequest } from '../common/ingestion-key.guard';
+import { Public } from '../auth/public.decorator';
 
 /**
  * Ingestion self-serve par clé (relais OSS). Contrat : `POST /v1/w/{ws}/{key}/events`,
@@ -15,6 +16,9 @@ export class IngestionController {
 
   @Post(':workspaceId/:keyId/events')
   @HttpCode(202)
+  // Le relais n'a pas de session : sans @Public(), le JwtAuthGuard global rejette
+  // en 401 AVANT que l'IngestionKeyGuard ne voie la clé — l'ingestion OSS ne passe jamais.
+  @Public()
   @UseGuards(IngestionKeyGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Ingest a usage event from the OSS relay (per-key auth, metadata only)' })
