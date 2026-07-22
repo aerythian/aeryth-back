@@ -173,6 +173,9 @@ export class AnalyticsService {
       // contrairement au canal proxy. Un renvoi après timeout crée un doublon.
       eventRef: null,
       orgId,
+      // L'équipe vient de la clé, pas du membre : une clé machine n'a pas de membre,
+      // et un membre nominatif peut n'être rattaché à aucune équipe.
+      workspaceId: key.workspaceId,
       userId,
       apiKeyId: null,
       appSource: dto.appSource ?? null,

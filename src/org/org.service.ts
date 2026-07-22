@@ -91,12 +91,15 @@ export class OrgService {
       .getRawMany<{ wsid: string; cnt: string }>();
     const keyMap = new Map(keyRows.map((r) => [r.wsid, Number(r.cnt)]));
 
-    // Events attributed to the workspace's members (usage_events.userId = member.id).
+    // Events de l'équipe, lus directement sur l'event : c'est la clé d'ingestion qui
+    // porte l'équipe, pas le membre. Passer par `members` ratait deux cas pourtant
+    // normaux — une clé machine (aucun membre) et un membre rattaché à aucune équipe —
+    // et l'équipe restait affichée « en attente » alors que les mesures arrivaient.
     const evRows: { wsid: string; cnt: string }[] = await this.members.manager.query(
-      `SELECT m."workspaceId" AS wsid, COUNT(e.*) AS cnt
-         FROM members m JOIN usage_events e ON e."userId" = m.id::text
-        WHERE m."accountId" = $1 AND m."workspaceId" IS NOT NULL
-        GROUP BY m."workspaceId"`,
+      `SELECT e."workspaceId" AS wsid, COUNT(*) AS cnt
+         FROM usage_events e
+        WHERE e."orgId" = $1 AND e."workspaceId" IS NOT NULL
+        GROUP BY e."workspaceId"`,
       [accountId],
     );
     const evMap = new Map(evRows.map((r) => [r.wsid, Number(r.cnt)]));

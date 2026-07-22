@@ -8,6 +8,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
 @Index(['userId', 'ts'])
 @Index(['provider', 'ts'])
 @Index(['apiKeyId'])
+@Index(['workspaceId'])
 @Index(['eventRef'], { unique: true, where: '"eventRef" IS NOT NULL' })
 export class UsageEvent {
   @PrimaryGeneratedColumn('uuid')
@@ -19,6 +20,16 @@ export class UsageEvent {
 
   @Column({ type: 'uuid', nullable: true })
   orgId: string | null;
+
+  /**
+   * Équipe (workspace) à laquelle l'usage est rattaché, renseignée à l'ingestion
+   * depuis la clé qui l'a émis. Stockée ici plutôt que déduite du membre : une clé
+   * peut être nominative ou machine, et un membre peut n'appartenir à aucune équipe
+   * — dans les deux cas l'usage appartient quand même à l'équipe de la clé.
+   * Null pour le canal proxy historique (token partagé, sans notion d'équipe).
+   */
+  @Column({ type: 'uuid', nullable: true })
+  workspaceId: string | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   userId: string | null;

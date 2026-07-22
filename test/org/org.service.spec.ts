@@ -60,6 +60,15 @@ describe('OrgService tenant boundaries', () => {
     await expect(service.ensureAccount('u1', 'u@example.com', 'User')).resolves.toMatchObject({ id: 'org-new' });
     await expect(service.getAccountForUser('u1')).resolves.toMatchObject({ quota: expect.objectContaining({ quotaUsers: 25 }) });
     await expect(service.listWorkspaces('u1')).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ id: 'ws-1', keyCount: 2, status: 'waiting' }), expect.objectContaining({ id: 'ws-2', eventCount: 3, status: 'connected' })]));
+    // L'équipe se compte sur l'event lui-même. En repassant par `members`, une clé
+    // machine ou un membre non rattaché laissait l'équipe « en attente » à tort.
+    const [sql, params] = members.manager.query.mock.calls.at(-1);
+    expect(sql).toMatch(/FROM\s+"?usage_events"?/i);
+    expect(sql).toMatch(/e\."workspaceId"/);
+    expect(sql).not.toMatch(/JOIN\s+"?members"?/i);
+    // Toujours borné au compte de l'appelant, jamais une lecture globale.
+    expect(sql).toMatch(/e\."orgId"\s*=\s*\$1/);
+    expect(params).toHaveLength(1);
   });
 
   it('creates/revokes/binds keys only in the caller organization', async () => {
