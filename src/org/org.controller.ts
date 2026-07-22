@@ -69,9 +69,9 @@ export class OrgController {
   }
 
   @Post('workspaces/:id/keys')
-  @ApiOperation({ summary: 'Mint an ingestion key — secret returned ONCE + install command' })
+  @ApiOperation({ summary: 'Mint an ingestion key — secret and setup token returned ONCE' })
   createKey(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() dto: CreateKeyDto) {
-    return this.org.createKey(req.user.userId, id, dto.label ?? '', dto.memberId ?? null, dto.openRouterKey ?? null);
+    return this.org.createKey(req.user.userId, id, dto.label ?? '', dto.memberId ?? null);
   }
 
   @Delete('keys/:id')

@@ -19,15 +19,6 @@ export class CreateKeyDto {
   @IsOptional()
   @IsString()
   memberId?: string | null;
-
-  @ApiProperty({
-    required: false,
-    nullable: true,
-    description: 'BYOK: paste your own OpenRouter key (sk-or-...). If omitted, one is provisioned.',
-  })
-  @IsOptional()
-  @IsString()
-  openRouterKey?: string | null;
 }
 
 export class InviteMemberDto {

@@ -48,12 +48,12 @@ describe('authorization guards', () => {
     if (before === undefined) delete process.env.INGEST_TOKEN; else process.env.INGEST_TOKEN = before;
   });
 
-  // Régression: les canaux d'ingestion s'authentifient par clé/token, pas par session.
-  // Sans @Public(), le JwtAuthGuard global les rejette en 401 avant même que leur
-  // propre guard ne voie la clé — le relais n'ingère plus rien, silencieusement.
+  // Regression: ingestion channels authenticate by key/token, not by session. Without
+  // @Public(), the global JwtAuthGuard rejects them with a 401 before their own guard
+  // ever sees the key — the relay silently stops ingesting anything.
   it.each([
-    ['relais OSS (clé par machine)', IngestionController.prototype.ingest],
-    ['proxy historique (token partagé)', AnalyticsController.prototype.ingest],
+    ['OSS relay (per-machine key)', IngestionController.prototype.ingest],
+    ['legacy proxy (shared token)', AnalyticsController.prototype.ingest],
   ])('exposes the %s ingestion route without a session', (_label, handler) => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBe(true);
   });

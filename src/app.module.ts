@@ -37,6 +37,7 @@ import { OrganizationModelPolicy } from './entities/organization-model-policy.en
 import { InitialSchema1759999999000 } from './migrations/1759999999000-initial-schema';
 import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
 import { OrganizationCatalogPolicy1760000001000 } from './migrations/1760000001000-organization-catalog-policy';
+import { UsageEventWorkspace1760000002000 } from './migrations/1760000002000-usage-event-workspace';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { OrganizationCatalogPolicy1760000001000 } from './migrations/17600000010
           InitialSchema1759999999000,
           Hardening1760000000000,
           OrganizationCatalogPolicy1760000001000,
+          UsageEventWorkspace1760000002000,
         ],
         // Production schema changes are applied through reviewed migrations, never at boot.
         synchronize: config.get<string>('NODE_ENV') !== 'production',

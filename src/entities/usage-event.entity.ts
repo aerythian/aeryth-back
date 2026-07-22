@@ -8,6 +8,7 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 
 @Index(['userId', 'ts'])
 @Index(['provider', 'ts'])
 @Index(['apiKeyId'])
+@Index(['workspaceId'])
 @Index(['eventRef'], { unique: true, where: '"eventRef" IS NOT NULL' })
 export class UsageEvent {
   @PrimaryGeneratedColumn('uuid')
@@ -19,6 +20,16 @@ export class UsageEvent {
 
   @Column({ type: 'uuid', nullable: true })
   orgId: string | null;
+
+  /**
+   * Workspace the usage belongs to, stamped at ingestion time from the key that sent
+   * it. Stored here rather than derived from the member: a key can be nominative or
+   * machine-bound, and a member may belong to no workspace at all — in both cases the
+   * usage still belongs to the key's workspace.
+   * Null for the legacy proxy channel (shared token, no workspace notion).
+   */
+  @Column({ type: 'uuid', nullable: true })
+  workspaceId: string | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   userId: string | null;

@@ -8,7 +8,7 @@ describe('OrgService invitations', () => {
     const members = { count: jest.fn().mockResolvedValue(1), findOne: jest.fn().mockResolvedValue(null) };
     const invitations = { count: jest.fn().mockResolvedValue(0), create: jest.fn((v) => v), save: jest.fn(async (v) => ({ id: 'invite-1', ...v })) };
     const users = { findById: jest.fn().mockResolvedValue({ orgId: 'org-1' }) };
-    return { instance: new OrgService(accounts as any, workspaces as any, members as any, invitations as any, {} as any, users as any, {} as any, {} as any), members, invitations };
+    return { instance: new OrgService(accounts as any, workspaces as any, members as any, invitations as any, {} as any, users as any, {} as any), members, invitations };
   }
 
   it('creates a hashed, expiring token and no active member before acceptance', async () => {
@@ -34,7 +34,7 @@ describe('OrgService tenant boundaries', () => {
     const workspaces = { findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn(), delete: jest.fn() };
     const members = { findOne: jest.fn(), delete: jest.fn(), count: jest.fn() };
     const users = { findById: jest.fn().mockResolvedValue({ orgId: 'org-1' }) };
-    return { service: new OrgService(accounts as any, workspaces as any, members as any, {} as any, {} as any, users as any, {} as any, {} as any), accounts, workspaces, members };
+    return { service: new OrgService(accounts as any, workspaces as any, members as any, {} as any, {} as any, users as any, {} as any), accounts, workspaces, members };
   }
   it('rejects cross-organization and missing workspaces before mutation', async () => {
     const { service, workspaces } = setup();
@@ -56,10 +56,19 @@ describe('OrgService tenant boundaries', () => {
     const members: any = { create: jest.fn((v) => v), save: jest.fn().mockResolvedValue(undefined), manager: { query: jest.fn().mockResolvedValue([{ wsid: 'ws-2', cnt: '3' }]) } };
     const keys: any = { createQueryBuilder: jest.fn().mockReturnValue({ select: jest.fn().mockReturnThis(), addSelect: jest.fn().mockReturnThis(), where: jest.fn().mockReturnThis(), andWhere: jest.fn().mockReturnThis(), groupBy: jest.fn().mockReturnThis(), getRawMany: jest.fn().mockResolvedValue([{ wsid: 'ws-1', cnt: '2' }]) }) };
     const users: any = { findById: jest.fn().mockResolvedValue({ id: 'u1', orgId: null, email: 'u@example.com' }), update: jest.fn() };
-    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users, {} as any, {} as any);
+    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users, {} as any);
     await expect(service.ensureAccount('u1', 'u@example.com', 'User')).resolves.toMatchObject({ id: 'org-new' });
     await expect(service.getAccountForUser('u1')).resolves.toMatchObject({ quota: expect.objectContaining({ quotaUsers: 25 }) });
     await expect(service.listWorkspaces('u1')).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ id: 'ws-1', keyCount: 2, status: 'waiting' }), expect.objectContaining({ id: 'ws-2', eventCount: 3, status: 'connected' })]));
+    // Workspace usage is counted on the event itself. Going back through `members`, a
+    // machine key or an unattached member wrongly left the workspace on "waiting".
+    const [sql, params] = members.manager.query.mock.calls.at(-1);
+    expect(sql).toMatch(/FROM\s+"?usage_events"?/i);
+    expect(sql).toMatch(/e\."workspaceId"/);
+    expect(sql).not.toMatch(/JOIN\s+"?members"?/i);
+    // Always scoped to the caller's account, never a global read.
+    expect(sql).toMatch(/e\."orgId"\s*=\s*\$1/);
+    expect(params).toHaveLength(1);
   });
 
   it('creates/revokes/binds keys only in the caller organization', async () => {
@@ -70,9 +79,22 @@ describe('OrgService tenant boundaries', () => {
     const keys: any = { create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'k1' }), findOne: jest.fn().mockResolvedValue({ id: 'k1', accountId: 'org-1', memberId: 'm1', revokedAt: null }), update: jest.fn() };
     const devices = { upsertKey: jest.fn(), upsert: jest.fn() };
     const users = { findById: jest.fn().mockResolvedValue({ orgId: 'org-1' }) };
-    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users as any, devices as any, { createKey: jest.fn() } as any);
-    await expect(service.createKey('u1', 'ws-1', 'Laptop', 'm1', ' real-key ')).resolves.toMatchObject({ id: 'k1', secret: 'real-key' });
-    expect(devices.upsertKey).toHaveBeenCalledWith(expect.stringMatching(/^[a-f0-9]{64}$/), 'm1', 'org-1');
+    const service = new OrgService(accounts, workspaces, members, {} as any, keys, users as any, devices as any);
+
+    const minted = await service.createKey('u1', 'ws-1', 'Laptop', 'm1');
+
+    // The secret is generated here, never supplied: it authenticates ingestion and nothing
+    // else, so it must not be a provider key the caller happens to own.
+    expect(minted.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(keys.create).toHaveBeenCalledWith(expect.objectContaining({ secretHash: expect.stringMatching(/^[a-f0-9]{64}$/) }));
+    // The token is the whole install: it carries the per-key ingestion URL and the secret.
+    expect(minted.setupToken).toMatch(/^aeryth_/);
+    expect(JSON.parse(Buffer.from(minted.setupToken.slice('aeryth_'.length), 'base64url').toString())).toEqual({
+      url: expect.stringContaining('/api/v1/w/ws-1/k1/events'),
+      secret: minted.secret,
+    });
+    expect(minted.setupCommand).toContain('aeryth setup');
+
     await expect(service.revokeKey('u1', 'k1')).resolves.toEqual({ ok: true });
     await expect(service.bindKeyToIp('real-key', '10.0.0.1')).resolves.toEqual({ ok: true, ip: '10.0.0.1', attributedTo: 'm1' });
     expect(devices.upsert).toHaveBeenCalledWith('10.0.0.1', 'm1', undefined, 'org-1');
@@ -94,7 +116,7 @@ describe('OrgService workspace, key, and member lifecycle', () => {
     const keys: any = { find: jest.fn().mockResolvedValue([{ id: 'k1' }]), findOne: jest.fn(), create: jest.fn((v) => v), save: jest.fn().mockResolvedValue({ id: 'k2' }), update: jest.fn(), delete: jest.fn() };
     const users: any = { findById: jest.fn().mockResolvedValue({ id: 'u1', orgId: 'org-1' }) };
     const devices: any = { upsert: jest.fn(), upsertKey: jest.fn() };
-    return { service: new OrgService(accounts, workspaces, members, { count: jest.fn() } as any, keys, users, devices, { createKey: jest.fn().mockResolvedValue({ key: 'sk-or-real' }) } as any), accounts, workspaces, members, keys, devices };
+    return { service: new OrgService(accounts, workspaces, members, { count: jest.fn() } as any, keys, users, devices), accounts, workspaces, members, keys, devices };
   }
 
   it('creates, lists, and cascades deletion of a workspace within its organization', async () => {
@@ -110,8 +132,12 @@ describe('OrgService workspace, key, and member lifecycle', () => {
 
   it('provisions and revokes only owned keys, then binds an active key to an IP', async () => {
     const { service, keys, devices } = lifecycle();
-    await expect(service.createKey('u1', 'ws-1', '', null)).resolves.toMatchObject({ secret: 'sk-or-real', ingestUrl: 'http://localhost:3000/api/analytics/events' });
-    expect(devices.upsertKey).toHaveBeenCalledWith(expect.any(String), 'member:org-1', 'org-1');
+    // A machine key (no member): the ingestion URL is still the workspace's own, and the
+    // secret is minted here rather than taken from a provider.
+    await expect(service.createKey('u1', 'ws-1', '', null)).resolves.toMatchObject({
+      ingestUrl: 'http://localhost:3000/api/v1/w/ws-1/k2/events',
+      secret: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+    });
     keys.findOne.mockResolvedValueOnce({ id: 'k1', accountId: 'org-1' });
     await expect(service.revokeKey('u1', 'k1')).resolves.toEqual({ ok: true });
     keys.findOne.mockResolvedValueOnce({ id: 'k1', accountId: 'org-1', memberId: 'm1', revokedAt: null });
