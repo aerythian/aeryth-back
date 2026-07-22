@@ -42,6 +42,30 @@ describe('AnalyticsService.ingest', () => {
   });
 });
 
+describe('AnalyticsService.ingestFromKey', () => {
+  const relayEvent = { ts: 1_784_822_400_000, host: 'api.anthropic.com', toolStatus: 'unknown', model: 'claude-sonnet-4-6' };
+
+  function service() {
+    const repo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value) } as any;
+    const pricing = { computeCostUsd: jest.fn().mockReturnValue(0), computeCo2g: jest.fn().mockReturnValue(0) } as any;
+    return { repo, service: new AnalyticsService(repo, {} as any, {} as any, pricing) };
+  }
+
+  // L'équipe vient de la clé. La déduire du membre ratait la clé machine (sans membre)
+  // et le membre non rattaché : l'équipe restait « en attente » malgré les mesures.
+  it('stamps the key workspace on a nominative key', async () => {
+    const { service: svc } = service();
+    const key = { workspaceId: 'ws-1', accountId: 'org-1', memberId: 'm1' } as any;
+    await expect(svc.ingestFromKey(key, relayEvent as any)).resolves.toMatchObject({ workspaceId: 'ws-1', orgId: 'org-1', userId: 'm1' });
+  });
+
+  it('stamps the key workspace on a machine key too, with account-level attribution', async () => {
+    const { service: svc } = service();
+    const key = { workspaceId: 'ws-1', accountId: 'org-1', memberId: null } as any;
+    await expect(svc.ingestFromKey(key, relayEvent as any)).resolves.toMatchObject({ workspaceId: 'ws-1', userId: 'member:org-1' });
+  });
+});
+
 describe('AnalyticsService reporting queries', () => {
   function qb() {
     const value: any = {};
