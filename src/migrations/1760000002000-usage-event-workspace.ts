@@ -1,12 +1,12 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /**
- * Rattache chaque mesure d'usage à une équipe (workspace).
+ * Attaches every usage measurement to a workspace.
  *
- * Avant, le compteur d'équipe remontait aux events par `members` : il ratait les clés
- * machine (aucun membre) et les membres non rattachés à une équipe, laissant l'équipe
- * en « en attente » alors que les mesures arrivaient. L'équipe est désormais écrite sur
- * l'event au moment de l'ingestion, depuis la clé qui l'a émis.
+ * The workspace counter used to reach events through `members`: it missed machine keys
+ * (no member) and members attached to no workspace, leaving the workspace stuck on
+ * "waiting" while measurements were coming in. The workspace is now written onto the
+ * event at ingestion time, from the key that sent it.
  */
 export class UsageEventWorkspace1760000002000 implements MigrationInterface {
   name = 'UsageEventWorkspace1760000002000';
@@ -17,10 +17,10 @@ export class UsageEventWorkspace1760000002000 implements MigrationInterface {
       `CREATE INDEX IF NOT EXISTS "IDX_usage_events_workspace" ON "usage_events" ("workspaceId")`,
     );
 
-    // Reprise de l'existant, du plus fiable au moins fiable.
-    // 1. Par la clé nominative qui a émis l'event : c'est l'équipe d'origine.
-    //    (Un membre porteur de clés dans deux équipes est ambigu — cas non prévu par
-    //    `createKey`, qui refuse une clé pour un membre déjà rattaché ailleurs.)
+    // Backfill of existing rows, most reliable source first.
+    // 1. From the nominative key that sent the event: that is the origin workspace.
+    //    (A member holding keys in two workspaces would be ambiguous — a case `createKey`
+    //    does not allow, since it refuses a key for a member already attached elsewhere.)
     await queryRunner.query(`
       UPDATE "usage_events" e
          SET "workspaceId" = k."workspaceId"
@@ -29,7 +29,7 @@ export class UsageEventWorkspace1760000002000 implements MigrationInterface {
          AND k."memberId" IS NOT NULL
          AND e."userId" = k."memberId"::text
     `);
-    // 2. Sinon par le membre, quand il est rattaché à une équipe (canal historique).
+    // 2. Otherwise from the member, when attached to a workspace (legacy channel).
     await queryRunner.query(`
       UPDATE "usage_events" e
          SET "workspaceId" = m."workspaceId"
@@ -38,8 +38,8 @@ export class UsageEventWorkspace1760000002000 implements MigrationInterface {
          AND m."workspaceId" IS NOT NULL
          AND e."userId" = m."id"::text
     `);
-    // Les events de clés machine antérieurs restent sans équipe : leur `userId`
-    // (`member:<compte>`) ne désigne qu'un compte, pas une équipe. Rien à deviner.
+    // Older machine-key events stay without a workspace: their `userId`
+    // (`member:<account>`) names an account, not a workspace. Nothing to guess from.
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {

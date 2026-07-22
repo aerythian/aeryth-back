@@ -6,8 +6,8 @@ import { IngestionKeyGuard, IngestionKeyRequest } from '../common/ingestion-key.
 import { Public } from '../auth/public.decorator';
 
 /**
- * Ingestion self-serve par clé (relais OSS). Contrat : `POST /v1/w/{ws}/{key}/events`,
- * secret en Bearer. Préfixe global `api` → chemin réel `/api/v1/w/{ws}/{key}/events`.
+ * Self-serve ingestion per key (OSS relay). Contract: `POST /v1/w/{ws}/{key}/events`,
+ * secret as Bearer. Global `api` prefix → real path `/api/v1/w/{ws}/{key}/events`.
  */
 @ApiTags('ingestion')
 @Controller('v1/w')
@@ -16,8 +16,8 @@ export class IngestionController {
 
   @Post(':workspaceId/:keyId/events')
   @HttpCode(202)
-  // Le relais n'a pas de session : sans @Public(), le JwtAuthGuard global rejette
-  // en 401 AVANT que l'IngestionKeyGuard ne voie la clé — l'ingestion OSS ne passe jamais.
+  // The relay has no session: without @Public(), the global JwtAuthGuard rejects with a
+  // 401 BEFORE IngestionKeyGuard ever sees the key — OSS ingestion would never get through.
   @Public()
   @UseGuards(IngestionKeyGuard)
   @ApiBearerAuth()

@@ -142,18 +142,18 @@ export class AnalyticsService {
   }
 
   /**
-   * Ingère un event du relais OSS, authentifié par clé (`/v1/w/{ws}/{key}/events`).
+   * Ingests an event from the OSS relay, authenticated per key (`/v1/w/{ws}/{key}/events`).
    *
-   * Différence essentielle avec `ingest` : l'attribution ne vient pas du payload mais
-   * de la clé, résolue par le guard. Le relais tourne chez le client, donc son corps
-   * de requête n'est pas de confiance pour dire à qui appartient l'event — le prendre
-   * de la clé garantit qu'aucun event ne peut atterrir dans l'org d'un autre.
+   * Key difference with `ingest`: attribution comes from the key resolved by the guard,
+   * never from the payload. The relay runs on the customer's side, so its request body
+   * cannot be trusted to say who owns the event — taking it from the key guarantees no
+   * event can ever land in someone else's org.
    */
   async ingestFromKey(key: IngestionKey, dto: IngestKeyEventDto): Promise<UsageEvent> {
     const orgId = key.accountId;
-    // Clé nominative → userId = memberId. Clé machine (memberId null) → convention
-    // `member:<accountId>`, que resolveOrgId sait relire : l'usage reste rattaché à
-    // l'org sans désigner de personne.
+    // Nominative key → userId = memberId. Machine key (memberId null) → the
+    // `member:<accountId>` convention resolveOrgId knows how to read back: usage stays
+    // attached to the org without naming a person.
     const userId = key.memberId ?? `member:${orgId}`;
 
     const toolStatus = this.catalog
@@ -169,12 +169,12 @@ export class AnalyticsService {
     const co2 = this.pricing.computeCo2g(dto.model ?? null, dto.tokensIn ?? null, dto.tokensOut ?? null);
 
     const event = this.repo.create({
-      // Le contrat relais ne porte pas d'eventRef : pas de dédoublonnage possible ici,
-      // contrairement au canal proxy. Un renvoi après timeout crée un doublon.
+      // The relay contract carries no eventRef: unlike the proxy channel, no dedup is
+      // possible here. A retry after a timeout creates a duplicate.
       eventRef: null,
       orgId,
-      // L'équipe vient de la clé, pas du membre : une clé machine n'a pas de membre,
-      // et un membre nominatif peut n'être rattaché à aucune équipe.
+      // The workspace comes from the key, not from the member: a machine key has no
+      // member, and a nominative member may belong to no workspace at all.
       workspaceId: key.workspaceId,
       userId,
       apiKeyId: null,
@@ -189,13 +189,13 @@ export class AnalyticsService {
       latencyMs: dto.latencyMs ?? null,
       host: dto.host,
       classification: null,
-      // Le relais date en millisecondes depuis epoch, là où le proxy envoie de l'ISO.
+      // The relay timestamps in milliseconds since epoch, where the proxy sends ISO.
       ts: new Date(dto.ts),
     });
 
-    // `cacheCreation` / `cacheRead` sont acceptés par le DTO (le relais les envoie et
-    // `forbidNonWhitelisted` rejetterait la requête sinon) mais pas stockés : UsageEvent
-    // n'a pas ces colonnes. Les garder demande une migration.
+    // `cacheCreation` / `cacheRead` are accepted by the DTO (the relay sends them and
+    // `forbidNonWhitelisted` would reject the request otherwise) but not stored:
+    // UsageEvent has no such columns. Keeping them requires a migration.
     return this.repo.save(event);
   }
 

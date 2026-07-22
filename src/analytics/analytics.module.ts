@@ -12,7 +12,7 @@ import { AiModule } from '../ai/ai.module';
 import { CatalogModule } from '../catalog/catalog.module';
 
 @Module({
-  // IngestionKey: le repository dont IngestionKeyGuard a besoin pour résoudre la clé.
+  // IngestionKey: the repository IngestionKeyGuard needs to resolve the key.
   imports: [TypeOrmModule.forFeature([UsageEvent, ProcessingPolicy, Member, IngestionKey]), AiModule, CatalogModule],
   providers: [AnalyticsService, ModeService],
   controllers: [AnalyticsController, IngestionController],

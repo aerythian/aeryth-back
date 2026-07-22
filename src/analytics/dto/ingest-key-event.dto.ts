@@ -2,12 +2,12 @@ import { IsString, IsOptional, IsInt, IsIn, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
- * Event metadata envoyé par le RELAIS OSS (contrat `/v1/w/{ws}/{key}/events`).
- * JAMAIS de contenu de prompt. `ts` est en millisecondes depuis epoch (pas d'ISO côté relais).
- * Tous les champs envoyés par le relais doivent figurer ici (ValidationPipe `forbidNonWhitelisted`).
+ * Event metadata sent by the OSS RELAY (contract `/v1/w/{ws}/{key}/events`).
+ * NEVER any prompt content. `ts` is in milliseconds since epoch (the relay sends no ISO).
+ * Every field the relay sends must be declared here (ValidationPipe `forbidNonWhitelisted`).
  */
 export class IngestKeyEventDto {
-  @ApiProperty({ description: 'Date de la mesure, en ms depuis epoch', example: 1718616000000 })
+  @ApiProperty({ description: 'Measurement date, in ms since epoch', example: 1718616000000 })
   @IsInt()
   @Min(0)
   ts: number;
@@ -42,13 +42,13 @@ export class IngestKeyEventDto {
   @Min(0)
   tokensOut?: number | null;
 
-  @ApiProperty({ required: false, nullable: true, description: 'Tokens de création de cache (Claude)' })
+  @ApiProperty({ required: false, nullable: true, description: 'Cache creation tokens (Claude)' })
   @IsOptional()
   @IsInt()
   @Min(0)
   cacheCreation?: number | null;
 
-  @ApiProperty({ required: false, nullable: true, description: 'Tokens lus depuis le cache (Claude)' })
+  @ApiProperty({ required: false, nullable: true, description: 'Cache read tokens (Claude)' })
   @IsOptional()
   @IsInt()
   @Min(0)

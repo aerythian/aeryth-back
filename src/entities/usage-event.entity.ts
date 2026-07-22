@@ -22,11 +22,11 @@ export class UsageEvent {
   orgId: string | null;
 
   /**
-   * Équipe (workspace) à laquelle l'usage est rattaché, renseignée à l'ingestion
-   * depuis la clé qui l'a émis. Stockée ici plutôt que déduite du membre : une clé
-   * peut être nominative ou machine, et un membre peut n'appartenir à aucune équipe
-   * — dans les deux cas l'usage appartient quand même à l'équipe de la clé.
-   * Null pour le canal proxy historique (token partagé, sans notion d'équipe).
+   * Workspace the usage belongs to, stamped at ingestion time from the key that sent
+   * it. Stored here rather than derived from the member: a key can be nominative or
+   * machine-bound, and a member may belong to no workspace at all — in both cases the
+   * usage still belongs to the key's workspace.
+   * Null for the legacy proxy channel (shared token, no workspace notion).
    */
   @Column({ type: 'uuid', nullable: true })
   workspaceId: string | null;

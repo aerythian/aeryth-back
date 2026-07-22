@@ -10,8 +10,8 @@ describe('UsageEventWorkspace1760000002000 migration', () => {
     expect(add).toContain('ALTER TABLE "usage_events" ADD COLUMN IF NOT EXISTS "workspaceId" uuid');
     expect(index).toContain('CREATE INDEX IF NOT EXISTS "IDX_usage_events_workspace"');
 
-    // La clé d'abord : c'est elle qui porte l'équipe. Le membre ne sert que de repli
-    // pour le canal historique, et seulement là où la clé n'a rien pu rattacher.
+    // The key comes first: it is what carries the workspace. The member is only a
+    // fallback for the legacy channel, and only where the key could attach nothing.
     expect(byKey).toContain('"ingestion_keys" k');
     expect(byKey).toContain('e."workspaceId" IS NULL');
     expect(byMember).toContain('"members" m');

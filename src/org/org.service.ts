@@ -91,10 +91,10 @@ export class OrgService {
       .getRawMany<{ wsid: string; cnt: string }>();
     const keyMap = new Map(keyRows.map((r) => [r.wsid, Number(r.cnt)]));
 
-    // Events de l'équipe, lus directement sur l'event : c'est la clé d'ingestion qui
-    // porte l'équipe, pas le membre. Passer par `members` ratait deux cas pourtant
-    // normaux — une clé machine (aucun membre) et un membre rattaché à aucune équipe —
-    // et l'équipe restait affichée « en attente » alors que les mesures arrivaient.
+    // Workspace events, read straight off the event: the ingestion key carries the
+    // workspace, not the member. Going through `members` missed two perfectly normal
+    // cases — a machine key (no member) and a member attached to no workspace — and the
+    // workspace kept showing as "waiting" while measurements were coming in.
     const evRows: { wsid: string; cnt: string }[] = await this.members.manager.query(
       `SELECT e."workspaceId" AS wsid, COUNT(*) AS cnt
          FROM usage_events e

@@ -51,8 +51,8 @@ describe('AnalyticsService.ingestFromKey', () => {
     return { repo, service: new AnalyticsService(repo, {} as any, {} as any, pricing) };
   }
 
-  // L'équipe vient de la clé. La déduire du membre ratait la clé machine (sans membre)
-  // et le membre non rattaché : l'équipe restait « en attente » malgré les mesures.
+  // The workspace comes from the key. Deriving it from the member missed machine keys
+  // (no member) and unattached members: the workspace stayed "waiting" despite the usage.
   it('stamps the key workspace on a nominative key', async () => {
     const { service: svc } = service();
     const key = { workspaceId: 'ws-1', accountId: 'org-1', memberId: 'm1' } as any;
