@@ -2,6 +2,9 @@ import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { CsrfGuard } from '../../src/auth/csrf.guard';
 import { RolesGuard } from '../../src/auth/roles.guard';
 import { IngestTokenGuard } from '../../src/common/ingest-token.guard';
+import { IS_PUBLIC_KEY } from '../../src/auth/public.decorator';
+import { AnalyticsController } from '../../src/analytics/analytics.controller';
+import { IngestionController } from '../../src/analytics/ingestion.controller';
 import { UserRole } from '../../src/entities/user.entity';
 
 const contextFor = (request: Record<string, unknown>) => ({ switchToHttp: () => ({ getRequest: () => request }), getHandler: () => ({}), getClass: () => ({}) }) as any;
@@ -43,5 +46,15 @@ describe('authorization guards', () => {
     expect(() => guard.canActivate(contextFor({ headers: { authorization: 'Bearer wrong' } }))).toThrow(UnauthorizedException);
     expect(guard.canActivate(contextFor({ headers: { authorization: 'Bearer ingest-secret' } }))).toBe(true);
     if (before === undefined) delete process.env.INGEST_TOKEN; else process.env.INGEST_TOKEN = before;
+  });
+
+  // Régression: les canaux d'ingestion s'authentifient par clé/token, pas par session.
+  // Sans @Public(), le JwtAuthGuard global les rejette en 401 avant même que leur
+  // propre guard ne voie la clé — le relais n'ingère plus rien, silencieusement.
+  it.each([
+    ['relais OSS (clé par machine)', IngestionController.prototype.ingest],
+    ['proxy historique (token partagé)', AnalyticsController.prototype.ingest],
+  ])('exposes the %s ingestion route without a session', (_label, handler) => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBe(true);
   });
 });

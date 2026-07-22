@@ -28,4 +28,40 @@ describe('AuthController session contract', () => {
     expect(res.clearCookie).toHaveBeenCalledWith('csrf-token', { domain: undefined });
     await expect(controller.me({ user: { userId: 'u1' } } as any)).resolves.toEqual(user);
   });
+
+  describe('with COOKIE_DOMAIN configured', () => {
+    // COOKIE_DOMAIN is read once at module load, so the module has to be re-imported
+    // with the variable in place rather than set on an already-loaded controller.
+    const withDomain = async () => {
+      jest.resetModules();
+      process.env.COOKIE_DOMAIN = '.example.com';
+      const mod = await import('../../src/auth/auth.controller');
+      delete process.env.COOKIE_DOMAIN;
+      return mod.AuthController;
+    };
+
+    it('scopes the csrf cookie and drops the legacy host-only one on login', async () => {
+      const Scoped = await withDomain();
+      const auth = { login: jest.fn().mockResolvedValue({ user, token: 'jwt' }) };
+      const res = response();
+      await (new Scoped(auth as any) as any).login({ email: user.email, password: 'password123' }, res);
+
+      expect(res.cookie).toHaveBeenCalledWith('csrf-token', expect.any(String), expect.objectContaining({ domain: '.example.com' }));
+      // Without this clear the browser holds two csrf-token cookies and sends both;
+      // the server reads only the first, which is never the one the front read back.
+      expect(res.clearCookie).toHaveBeenCalledWith('csrf-token');
+      // The session cookie stays host-only — widening it would expose it to siblings.
+      expect(res.cookie).toHaveBeenCalledWith('auth-token', 'jwt', expect.not.objectContaining({ domain: expect.anything() }));
+    });
+
+    it('clears both csrf scopes on logout', async () => {
+      const Scoped = await withDomain();
+      const auth = { logout: jest.fn() };
+      const res = response();
+      await new Scoped(auth as any).logout({ user: { userId: 'u1' } } as any, res as any);
+
+      expect(res.clearCookie).toHaveBeenCalledWith('csrf-token', { domain: '.example.com' });
+      expect(res.clearCookie).toHaveBeenCalledWith('csrf-token');
+    });
+  });
 });
