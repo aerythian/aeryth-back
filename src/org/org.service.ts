@@ -9,7 +9,6 @@ import { IngestionKey } from '../entities/ingestion-key.entity';
 import { Invitation } from '../entities/invitation.entity';
 import { UsersService } from '../users/users.service';
 import { DevicesService } from '../devices/devices.service';
-import { OpenRouterService } from '../ai/openrouter.service';
 
 /** Plan -> quota (PRD §3ter.5). */
 const PLAN_QUOTAS: Record<string, { quotaUsers: number | null; quotaTokensMonth: number | null; retentionDays: number | null }> = {
@@ -36,7 +35,6 @@ export class OrgService {
     @InjectRepository(IngestionKey) private readonly keys: Repository<IngestionKey>,
     private readonly users: UsersService,
     private readonly devices: DevicesService,
-    private readonly openRouter: OpenRouterService,
   ) {}
 
   /**
@@ -149,25 +147,20 @@ export class OrgService {
   }
 
   /**
-   * Connecte une machine au workspace.
+   * Connects a machine to the workspace, for the relay.
    *
-   * Le proxy est un MITM transparent : il forward la clé telle quelle vers OpenRouter
-   * ET lit l'usage de la VRAIE réponse. L'appel a donc besoin d'une VRAIE clé OpenRouter.
-   * On en obtient une de deux façons :
-   *   - BYOK : le dev colle sa clé `sk-or-...` (aucune config requise).
-   *   - Provisioning : on en génère une via l'API OpenRouter (OPENROUTER_PROVISIONING_KEY).
+   * The secret is a random string whose only job is to authenticate the measurements being
+   * sent. It NEVER travels to an AI provider: the relay forwards the user's own API key
+   * untouched and shows it to nobody — unlike the legacy proxy channel, where the secret WAS
+   * the provider's real key.
    *
-   * Attribution : le proxy hashe la clé vue dans le trafic en `sha256` et résout via
-   * `key_identities`. On mappe donc `sha256(cléRéelle) -> membre`. Le secret OpenRouter
-   * n'est jamais stocké en clair (hash only), renvoyé une seule fois dans la commande.
+   * Attribution therefore no longer goes through a key fingerprint seen in the traffic: the
+   * key itself carries it (`memberId`), and ingestion reads it from there.
+   *
+   * Returned once and never again: the cleartext secret, and the `aeryth_…` token that packs
+   * it together with the ingestion URL. That token is the only thing `aeryth setup` needs.
    */
-  async createKey(
-    userId: string,
-    workspaceId: string,
-    label: string,
-    memberId: string | null,
-    openRouterKey?: string | null,
-  ) {
+  async createKey(userId: string, workspaceId: string, label: string, memberId: string | null) {
     const ws = await this.getWorkspace(userId, workspaceId);
 
     if (memberId) {
@@ -178,23 +171,8 @@ export class OrgService {
       }
     }
 
-    // 1. Obtenir une vraie clé OpenRouter (BYOK prioritaire, sinon provisioning).
-    let realKey: string;
-    if (openRouterKey?.trim()) {
-      realKey = openRouterKey.trim();
-    } else {
-      try {
-        const minted = await this.openRouter.createKey(label?.trim() || `Aery — ${ws.name}`, {});
-        realKey = minted.key;
-      } catch {
-        throw new BadRequestException(
-          'No OpenRouter key available. Paste your own key (sk-or-...) or set OPENROUTER_PROVISIONING_KEY.',
-        );
-      }
-    }
-
-    // 2. Hash de lookup = sha256 de la clé réelle (ce que le proxy calcule du trafic).
-    const secretHash = sha256(realKey);
+    // 32 bytes: nobody types or memorises this secret, it travels inside the token.
+    const secret = randomBytes(32).toString('base64url');
 
     const key = await this.keys.save(
       this.keys.create({
@@ -202,31 +180,23 @@ export class OrgService {
         accountId: ws.accountId,
         memberId: memberId || null,
         label: label?.trim() || 'Default key',
-        secretHash,
+        secretHash: sha256(secret), // never the cleartext secret in the database
         revokedAt: null,
       }),
     );
 
-    // 3. Attribution : sha256(clé) -> membre, via la table que le proxy interroge déjà.
-    const attributedUser = memberId || `member:${ws.accountId}`;
-    await this.devices.upsertKey(secretHash, attributedUser, ws.accountId);
-
-    const proxyUrl = process.env.PUBLIC_PROXY_URL || 'http://localhost:8080';
+    // The URL has to be the one the customer machine can reach, not an internal service name.
     const base = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
+    const ingestUrl = `${base}/api/v1/w/${workspaceId}/${key.id}/events`;
+    const setupToken = `aeryth_${Buffer.from(JSON.stringify({ url: ingestUrl, secret })).toString('base64url')}`;
 
     return {
       ...key,
-      secret: realKey,
-      ingestUrl: `${base}/api/analytics/events`,
-      // Commande RÉELLE : route le trafic via le proxy local + 1 appel OpenRouter réel
-      // (modèle :free). Réponse réelle -> tokens/coût -> event attribué au membre -> board.
-      installCommand: [
-        `export HTTPS_PROXY=${proxyUrl} HTTP_PROXY=${proxyUrl}`,
-        `curl -s https://openrouter.ai/api/v1/chat/completions \\`,
-        `  -H "Authorization: Bearer ${realKey}" \\`,
-        `  -H "Content-Type: application/json" \\`,
-        `  -d '{"model":"google/gemma-4-31b-it:free","messages":[{"role":"user","content":"ping"}]}'`,
-      ].join('\n'),
+      secret,
+      ingestUrl,
+      setupToken,
+      // Via standard input: a token passed as an argument stays in the shell history.
+      setupCommand: `echo "${setupToken}" | aeryth setup`,
     };
   }
 
