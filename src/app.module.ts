@@ -17,6 +17,7 @@ import { CatalogModule } from './catalog/catalog.module';
 import { DevicesModule } from './devices/devices.module';
 import { OrgModule } from './org/org.module';
 import { GatewayModule } from './gateway/gateway.module';
+import { SandboxModule } from './sandbox/sandbox.module';
 import { User } from './entities/user.entity';
 import { Account } from './entities/account.entity';
 import { Workspace } from './entities/workspace.entity';
@@ -36,11 +37,13 @@ import { RawPromptAccess } from './entities/raw-prompt-access.entity';
 import { OrganizationProviderPolicy } from './entities/organization-provider-policy.entity';
 import { OrganizationModelPolicy } from './entities/organization-model-policy.entity';
 import { GatewayAccessKey, GatewayEvent, GatewayRoute } from './entities/gateway.entity';
+import { SandboxEnvironment, SandboxRun, SandboxSecret } from './entities/sandbox.entity';
 import { InitialSchema1759999999000 } from './migrations/1759999999000-initial-schema';
 import { Hardening1760000000000 } from './migrations/1760000000000-hardening';
 import { OrganizationCatalogPolicy1760000001000 } from './migrations/1760000001000-organization-catalog-policy';
 import { UsageEventWorkspace1760000002000 } from './migrations/1760000002000-usage-event-workspace';
 import { Gateway1760000003000 } from './migrations/1760000003000-gateway';
+import { Sandboxes1760000004000 } from './migrations/1760000004000-sandboxes';
 
 @Module({
   imports: [
@@ -81,6 +84,9 @@ import { Gateway1760000003000 } from './migrations/1760000003000-gateway';
           GatewayRoute,
           GatewayAccessKey,
           GatewayEvent,
+          SandboxEnvironment,
+          SandboxSecret,
+          SandboxRun,
         ],
         migrations: [
           InitialSchema1759999999000,
@@ -88,6 +94,7 @@ import { Gateway1760000003000 } from './migrations/1760000003000-gateway';
           OrganizationCatalogPolicy1760000001000,
           UsageEventWorkspace1760000002000,
           Gateway1760000003000,
+          Sandboxes1760000004000,
         ],
         // Production schema changes are applied through reviewed migrations, never at boot.
         synchronize: config.get<string>('NODE_ENV') !== 'production',
@@ -112,6 +119,7 @@ import { Gateway1760000003000 } from './migrations/1760000003000-gateway';
     DevicesModule,
     OrgModule,
     GatewayModule,
+    SandboxModule,
   ],
   // Global default-deny: every route is authenticated (JwtAuthGuard) unless
   // @Public(), then role-checked (RolesGuard) where @Roles(...) is present.

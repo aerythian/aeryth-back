@@ -20,18 +20,18 @@ function loadKey(): Buffer {
 
 const KEY = loadKey();
 
-export function encrypt(plaintext: string): string {
+export function encrypt(plaintext: string, key = KEY): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv(ALGO, KEY, iv);
+  const cipher = createCipheriv(ALGO, key, iv);
   const ct = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return [iv.toString('base64'), tag.toString('base64'), ct.toString('base64')].join('.');
 }
 
-export function decrypt(stored: string): string {
+export function decrypt(stored: string, key = KEY): string {
   const [ivB64, tagB64, ctB64] = stored.split('.');
   if (!ivB64 || !tagB64 || !ctB64) throw new Error('invalid ciphertext format');
-  const decipher = createDecipheriv(ALGO, KEY, Buffer.from(ivB64, 'base64'));
+  const decipher = createDecipheriv(ALGO, key, Buffer.from(ivB64, 'base64'));
   decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
   return Buffer.concat([decipher.update(Buffer.from(ctB64, 'base64')), decipher.final()]).toString('utf8');
 }
