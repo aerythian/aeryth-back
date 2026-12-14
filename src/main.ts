@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { RequestMethod, ValidationPipe } from '@nestjs/common';
+import { json, type NextFunction, type Request, type Response } from 'express';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { AllExceptionsFilter } from './common/exceptions/all-exceptions.filter';
@@ -9,6 +10,9 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.use(cookieParser());
+  const parseInference = json({ limit: '12mb' });
+  app.use(['/v1/chat/completions', '/api/gateway/chat/completions'],
+    (request: Request, response: Response, next: NextFunction) => parseInference(request, response, next));
 
   app.enableCors({
     // CORS_ORIGIN peut lister plusieurs origines séparées par des virgules.
@@ -18,12 +22,16 @@ async function bootstrap() {
       .filter(Boolean),
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Aeryth-Residency', 'X-Aeryth-Sensitivity'],
+    exposedHeaders: ['X-Aeryth-Request-Id', 'X-Aeryth-Connector', 'X-Aeryth-Model'],
   });
 
   app.useGlobalFilters(new AllExceptionsFilter());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }));
-  app.setGlobalPrefix('api');
+  app.setGlobalPrefix('api', { exclude: [
+    { path: 'v1/models', method: RequestMethod.GET },
+    { path: 'v1/chat/completions', method: RequestMethod.POST },
+  ] });
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Hackathon API')
