@@ -12,6 +12,21 @@ import { decrypt } from '../common/crypto.util';
 import { UserRole } from '../entities/user.entity';
 import type { AuthenticatedUser } from '../auth/authenticated-request.interface';
 
+type ChatTurn = { role: 'user' | 'assistant'; content: string };
+type DataChatReply = {
+  answer: string;
+  contentSearchEnabled: boolean;
+  toolCalls: ToolCallTrace[];
+  source: 'chatgpt' | 'ai' | 'analytics';
+};
+type UsageReport = Awaited<ReturnType<AnalyticsService['evaluateUsage']>>;
+type DemoConnection = { orgId: string; url: string; token: string };
+type ReplyStream = { onDelta: (delta: string) => void; signal: AbortSignal };
+
+function frenchQuestion(question: string) {
+  return /\b(quel|quels|quelle|quelles|combien|équipe|modèles|dépenses|coût|hors canal|requêtes)\b/i.test(question);
+}
+
 /**
  * Assistant "parle à tes données": orchestration LLM (Gemini function-calling) sur
  *  - usage_events (metadata, TOUJOURS dispo)               → outil query_usage
@@ -66,8 +81,11 @@ export class AssistantService {
   async chat(
     user: AuthenticatedUser,
     question: string,
-    history: { role: 'user' | 'assistant'; content: string }[] = [],
-  ): Promise<{ answer: string; contentSearchEnabled: boolean; toolCalls: ToolCallTrace[] }> {
+    history: ChatTurn[] = [],
+  ): Promise<DataChatReply> {
+    const demo = this.demoConnection(user);
+    if (demo) return this.demoChat(demo, question, history);
+
     const contentAllowed = user.role === UserRole.ADMIN || user.role === UserRole.DPO;
 
     const tools: AiTool[] = [this.usageTool(user.orgId ?? null)];
@@ -97,6 +115,13 @@ export class AssistantService {
     } catch (err) {
       const msg = (err as Error).message;
       this.logger.warn(`chat LLM KO: ${msg}`);
+      if (contentAllowed && user.orgId) {
+        try {
+          return await this.usageFallback(user.orgId, question);
+        } catch {
+          this.logger.warn('Usage report unavailable');
+        }
+      }
       answer = /429|RESOURCE_EXHAUSTED|quota/i.test(msg)
         ? 'The AI service is rate-limited — all models are busy. Please try again in a moment.'
         : 'The AI service is currently unavailable.';
@@ -105,7 +130,154 @@ export class AssistantService {
     this.logger.log(
       `chat user=${user.userId} role=${user.role} tools=[${toolCalls.map((t) => t.name).join(',')}]`,
     );
-    return { answer, contentSearchEnabled: contentAllowed, toolCalls };
+    return { answer, contentSearchEnabled: contentAllowed, toolCalls, source: 'ai' };
+  }
+
+  async dashboardChat(user: AuthenticatedUser, question: string, history: ChatTurn[], stream?: ReplyStream): Promise<DataChatReply> {
+    if (user.role === UserRole.ADMIN || user.role === UserRole.DPO) {
+      const demo = stream && this.demoConnection(user);
+      if (demo) return this.demoChat(demo, question, history, stream);
+      return this.chat(user, question, history);
+    }
+
+    const ids = await this.analytics.resolveSelfIds(user.orgId, user.email);
+    const summary = await this.analytics.summary(user.orgId, ids);
+    const french = frenchQuestion(question);
+    const locale = french ? 'fr-FR' : 'en-US';
+    const count = new Intl.NumberFormat(locale);
+    const money = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' });
+    const details = summary.byModel.slice(0, 5).map((row) =>
+      `- ${row.model} · ${count.format(row.count)} ${french ? 'requêtes' : 'requests'} · ${money.format(row.costUsd)}`,
+    );
+    const intro = french
+      ? `Votre activité enregistrée compte ${count.format(summary.eventCount)} requêtes pour ${money.format(summary.totalCostUsd)}.`
+      : `Your recorded activity includes ${count.format(summary.eventCount)} requests and ${money.format(summary.totalCostUsd)} in spend.`;
+    return { answer: [intro, ...details].join('\n\n'), contentSearchEnabled: false, toolCalls: [], source: 'analytics' };
+  }
+
+  private demoConnection(user: AuthenticatedUser): DemoConnection | null {
+    const url = process.env.AERYTH_DEMO_AGENT_URL;
+    const token = process.env.AERYTH_AGENT_BRIDGE_TOKEN;
+    if (
+      process.env.NODE_ENV !== 'development' ||
+      user.userId !== process.env.AERYTH_DEMO_AGENT_USER_ID ||
+      !user.orgId || user.orgId !== process.env.AERYTH_DEMO_ACCOUNT_ID ||
+      !url || !token
+    ) return null;
+    return { orgId: user.orgId, url, token };
+  }
+
+  private async demoChat(
+    { orgId, url, token }: DemoConnection,
+    question: string,
+    history: ChatTurn[],
+    stream?: ReplyStream,
+  ): Promise<DataChatReply> {
+    const report = await this.analytics.evaluateUsage(orgId, this.reportDays(question), null);
+    try {
+      const deadline = AbortSignal.timeout(40_000);
+      const response = await fetch(new URL(stream ? '/answer/stream' : '/answer', url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        signal: stream ? AbortSignal.any([deadline, stream.signal]) : deadline,
+        body: JSON.stringify({
+          question: question.slice(0, 2000),
+          history: history.slice(-6).map((turn) => ({ ...turn, content: turn.content.slice(0, 2000) })),
+          days: report.days,
+          totals: report.totals,
+          mostUsedModels: report.models.slice(0, 15),
+          highestCostModels: [...report.models].sort((a, b) => b.costUsd - a.costUsd).slice(0, 10),
+          workspaces: report.workspaces.slice(0, 12),
+          workloads: report.workloads.slice(0, 12),
+          policyDestinations: report.domains
+            .filter((row) => row.exceptions > 0)
+            .sort((a, b) => b.exceptions - a.exceptions)
+            .slice(0, 12),
+        }),
+      });
+      if (response.ok) {
+        const answer = stream
+          ? await this.readDemoStream(response, stream.onDelta)
+          : ((await response.json()) as { answer?: unknown }).answer;
+        if (typeof answer === 'string' && answer.trim()) {
+          return { answer, contentSearchEnabled: false, toolCalls: [], source: 'chatgpt' };
+        }
+      }
+    } catch {
+      if (!stream?.signal.aborted) this.logger.warn('Demo agent unavailable. Showing workspace analytics.');
+    }
+    return this.formatUsageReport(question, report);
+  }
+
+  private async readDemoStream(response: Response, onDelta: ReplyStream['onDelta']): Promise<string | undefined> {
+    const reader = response.body?.getReader();
+    if (!reader) return undefined;
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return undefined;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          const event = JSON.parse(line) as { delta?: unknown; answer?: unknown; error?: boolean };
+          if (event.error) return undefined;
+          if (typeof event.answer === 'string') return event.answer;
+          if (typeof event.delta === 'string') onDelta(event.delta);
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
+  private reportDays(question: string) {
+    return Number(question.match(/\b(7|30|90)\s*(?:days?|jours?)/i)?.[1] ?? 30);
+  }
+
+  /** Show a scoped usage report when the LLM provider is unavailable. */
+  private async usageFallback(orgId: string | null, question: string): Promise<DataChatReply> {
+    const report = await this.analytics.evaluateUsage(orgId, this.reportDays(question), null);
+    return this.formatUsageReport(question, report);
+  }
+
+  private formatUsageReport(question: string, report: UsageReport): DataChatReply {
+    const french = frenchQuestion(question);
+    const locale = french ? 'fr-FR' : 'en-US';
+    const { days } = report;
+    const count = (value: number) => new Intl.NumberFormat(locale).format(value);
+    const money = (value: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' }).format(value);
+    const header = french ? `Rapport d’usage · ${days} derniers jours` : `Usage report · last ${days} days`;
+    const detail: string[] = [];
+
+    if (!report.totals.requests) {
+      detail.push(french ? 'Aucun trafic observé sur cette période.' : 'There is no observed traffic for this period.');
+    } else if (/cost|spend|expens|coût|dépens/i.test(question)) {
+      const top = [...report.models].sort((a, b) => b.costUsd - a.costUsd).slice(0, 5);
+      detail.push(...top.map((row) => `- ${row.name} · ${money(row.costUsd)} · ${count(row.requests)} ${french ? 'requêtes' : 'requests'}`));
+      detail.push(french ? 'Testez un modèle moins coûteux sur les mêmes tâches avant de modifier le routage.' : 'Benchmark a lower-cost model on the same tasks before changing production routing.');
+    } else if (/sensitiv|sensibl|private|privé|pii/i.test(question)) {
+      const top = report.workloads.filter((row) => row.name && row.sensitive > 0).sort((a, b) => b.sensitive - a.sensitive).slice(0, 5);
+      detail.push(...top.map((row) => `- ${row.name} · ${count(row.sensitive)} ${french ? 'requêtes signalées' : 'flagged requests'}`));
+      detail.push(french ? 'Masquez les champs sensibles et privilégiez un déploiement privé.' : 'Redact sensitive fields and route these workflows to a private deployment.');
+    } else if (/domain|destinat|policy|politiqu|shadow|off.channel|hors canal/i.test(question)) {
+      const top = report.domains.filter((row) => row.exceptions > 0).sort((a, b) => b.exceptions - a.exceptions).slice(0, 5);
+      detail.push(...top.map((row) => `- ${row.name} · ${count(row.exceptions)} ${french ? 'exceptions à la politique' : 'policy exceptions'}`));
+      detail.push(french ? 'Examinez ces destinations et placez les usages approuvés derrière la passerelle.' : 'Review these destinations and move approved workflows behind the gateway.');
+    } else if (/team|workspace|équipe/i.test(question)) {
+      const teams = report.workspaces.filter((row) => row.name).slice(0, 5);
+      detail.push(...teams.map((row) => `- ${row.name} · ${count(row.requests)} ${french ? 'requêtes' : 'requests'} · ${money(row.costUsd)}`));
+    } else {
+      const { requests, exceptions, costUsd } = report.totals;
+      detail.push(french
+        ? `${count(requests)} requêtes sur ${count(report.models.length)} modèles, ${count(exceptions)} exceptions et ${money(costUsd)} de dépenses observées.`
+        : `${count(requests)} requests across ${count(report.models.length)} models, ${count(exceptions)} policy exceptions, and ${money(costUsd)} in observed spend.`);
+      detail.push(french ? 'Posez une question sur les coûts, les destinations ou les usages sensibles.' : 'Ask about model costs, policy exceptions, or sensitive workloads for a breakdown.');
+    }
+
+    return { answer: [header, detail.join('\n')].join('\n\n'), contentSearchEnabled: false, toolCalls: [], source: 'analytics' };
   }
 
   /** Fenêtre temporelle réelle des données (pour empêcher le modèle d'inventer des filtres de date). */
