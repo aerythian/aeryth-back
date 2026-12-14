@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { IngestTokenGuard } from '../common/ingest-token.guard';
 import { Public } from '../auth/public.decorator';
@@ -155,6 +155,19 @@ export class AnalyticsController {
   @ApiOperation({ summary: 'Per-model usage (requests, users, cost, tokens, CO2, latency, shadow)' })
   async modelsBreakdown(@Req() req: AuthenticatedRequest) {
     return this.analytics.modelsBreakdown(req.user.orgId ?? null);
+  }
+
+  @Get('evaluation')
+  @Roles(UserRole.ADMIN, UserRole.DPO)
+  @ApiCookieAuth('auth-token')
+  @ApiOperation({ summary: 'Evaluate model usage, workloads and destinations from observed metadata' })
+  async evaluation(
+    @Req() req: AuthenticatedRequest,
+    @Query('days') days?: string,
+    @Query('workspaceId', new ParseUUIDPipe({ optional: true })) workspaceId?: string,
+  ) {
+    const range = days === '7' || days === '90' ? Number(days) : 30;
+    return this.analytics.evaluateUsage(req.user.orgId ?? null, range, workspaceId ?? null);
   }
 
   /** Tendance d'usage par modèle et par jour — multi-lignes Models. JWT requis. */

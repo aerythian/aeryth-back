@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, Repository } from 'typeorm';
+import { Raw, Repository } from 'typeorm';
 import { UsageEvent } from '../entities/usage-event.entity';
 import { Member } from '../entities/member.entity';
 import { IngestEventDto } from './dto/ingest-event.dto';
@@ -34,6 +34,17 @@ const GROUP_BY_COLUMNS: Record<string, string> = {
   day: "date_trunc('day', e.ts)",
 };
 
+type EvaluationGroup = 'total' | 'model' | 'workspace' | 'workload' | 'domain';
+
+interface EvaluationAggregate {
+  group: EvaluationGroup;
+  name: string | null;
+  requests: string;
+  exceptions: string;
+  sensitive: string;
+  costUsd: string;
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -53,7 +64,9 @@ export class AnalyticsService {
    */
   async resolveSelfIds(orgId: string | null, email: string | null): Promise<string[]> {
     if (!orgId || !email) return [];
-    const mine = await this.members.find({ where: { accountId: orgId, email: ILike(email) } });
+    const mine = await this.members.find({
+      where: { accountId: orgId, email: Raw((column) => `LOWER(${column}) = LOWER(:email)`, { email }) },
+    });
     return mine.map((m) => m.id);
   }
 
@@ -101,6 +114,11 @@ export class AnalyticsService {
     // (userId = memberId pour nos clés d'ingestion). Sans ça les events fuient cross-org.
     const resolvedUserId = owner?.employeeId ?? dto.userId ?? null;
     const orgId = owner?.orgId ?? (await this.resolveOrgId(resolvedUserId));
+    return this.recordUsage(dto, orgId, resolvedUserId, owner?.apiKeyId ?? null);
+  }
+
+  /** The gateway supplies a trusted actor directly; both channels use the organization's catalog. */
+  async recordUsage(dto: IngestEventDto, orgId: string | null, userId: string | null, apiKeyId: string | null = null) {
     const toolStatus = this.catalog
       ? await this.catalog.classifyUsage(orgId, {
           provider: dto.provider ?? null,
@@ -115,8 +133,8 @@ export class AnalyticsService {
     const event = this.repo.create({
       eventRef: dto.eventRef ?? null,
       orgId,
-      userId: resolvedUserId,
-      apiKeyId: owner?.apiKeyId ?? null,
+      userId,
+      apiKeyId,
       appSource: dto.appSource ?? null,
       provider: dto.provider ?? null,
       toolStatus,
@@ -258,6 +276,58 @@ export class AnalyticsService {
     }
 
     return { filters: q, totals, groups };
+  }
+
+  /** One snapshot of usage aggregates for the report. Prompt bodies are outside this query. */
+  async evaluateUsage(orgId: string | null, days: number, workspaceId: string | null) {
+    const rows = await this.repo.query<EvaluationAggregate[]>(
+      `WITH observations AS (
+         SELECT e.model, w.id AS workspace_id, w.name AS workspace, e."appSource" AS workload,
+                e.host AS domain, e."costUsd" AS cost,
+                e."toolStatus" IN ('shadow', 'unapproved') AS policy_exception,
+                e."riskLevel" IN ('medium', 'high') AS sensitive
+         FROM usage_events e
+         LEFT JOIN members m ON e."workspaceId" IS NULL AND m.id::text = e."userId" AND m."accountId" = e."orgId"
+         LEFT JOIN workspaces w ON w.id = COALESCE(e."workspaceId", m."workspaceId") AND w."accountId" = e."orgId"
+         WHERE e."orgId" = $1 AND e.ts >= NOW() - ($2::integer * INTERVAL '1 day')
+           AND ($3::uuid IS NULL OR w.id = $3)
+       )
+       SELECT CASE
+                WHEN GROUPING(model) = 0 THEN 'model'
+                WHEN GROUPING(workspace_id) = 0 THEN 'workspace'
+                WHEN GROUPING(workload) = 0 THEN 'workload'
+                WHEN GROUPING(domain) = 0 THEN 'domain'
+                ELSE 'total'
+              END AS "group",
+              COALESCE(model, workspace, workload, domain) AS name,
+              COUNT(*) AS requests,
+              COUNT(*) FILTER (WHERE policy_exception) AS exceptions,
+              COUNT(*) FILTER (WHERE sensitive) AS sensitive,
+              COALESCE(SUM(cost), 0) AS "costUsd"
+       FROM observations
+       GROUP BY GROUPING SETS ((), (model), (workspace_id, workspace), (workload), (domain))
+       ORDER BY COUNT(*) DESC, name`,
+      [orgId, days, workspaceId],
+    );
+
+    const metrics = (row?: EvaluationAggregate) => ({
+      requests: Number(row?.requests ?? 0),
+      exceptions: Number(row?.exceptions ?? 0),
+      sensitive: Number(row?.sensitive ?? 0),
+      costUsd: Number(row?.costUsd ?? 0),
+    });
+    const group = (kind: EvaluationGroup) => rows
+      .filter((row) => row.group === kind)
+      .map((row) => ({ name: row.name, ...metrics(row) }));
+
+    return {
+      days,
+      totals: metrics(rows.find((row) => row.group === 'total')),
+      models: group('model').filter((row) => row.name !== null),
+      workspaces: group('workspace'),
+      workloads: group('workload'),
+      domains: group('domain'),
+    };
   }
 
   /** Récapitulatif global pour le dashboard (coût, tokens, mix modèles, shadow). */
